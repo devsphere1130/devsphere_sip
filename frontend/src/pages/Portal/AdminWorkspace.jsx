@@ -1,0 +1,468 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, FileText, Plus, TrendingUp, UserCheck, Users } from 'lucide-react';
+import { Badge, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
+import { ADMIN_PATH, MODULES, RELATIONSHIPS, add, annualPremium, dateLabel, known, latestValue, memberName, money, options, recordsOf, scoped } from './data.js';
+import { portalRequest } from './api.js';
+import { Details, DocumentTable, HoldingPage, HoldingTable, MemberCards, PolicyPage } from './Portfolio.jsx';
+import { InvestmentDetail, InvestmentTable } from './Investments.jsx';
+import { RecordForm, UploadForm } from './RecordForms.jsx';
+import { Masters } from './Masters.jsx';
+import './dashboard.css';
+
+const blankMember = { name: '', relationship: 'Other', birth_date: '', email: '', phone: '', active: true };
+
+function Permissions({ values, onChange }) {
+  return <fieldset><legend>Visible Modules</legend>
+    {MODULES.map(([id, label]) => <label className="portal-check" key={id}><input type="checkbox"
+      checked={values.includes(id)} onChange={() => onChange(values.includes(id)
+        ? values.filter((value) => value !== id) : [...values, id])} />{label}</label>)}
+  </fieldset>;
+}
+
+function MemberFields({ value, onChange }) {
+  const set = (field) => ({ value: value[field] ?? '', onChange: (event) => onChange({ ...value, [field]: event.target.value }) });
+  return <div className="portal-grid">
+    <Field label="Full name" required maxLength={160} {...set('name')} />
+    <Select label="Relationship" choices={options(RELATIONSHIPS)} {...set('relationship')} />
+    <Field label="Date of birth (optional)" type="date" {...set('birth_date')} />
+    <Field label="Email (optional)" type="email" {...set('email')} />
+    <Field label="Phone (optional)" type="tel" maxLength={40} {...set('phone')} />
+    <label className="portal-check"><input type="checkbox" checked={value.active}
+      onChange={(event) => onChange({ ...value, active: event.target.checked })} /> Active member</label>
+  </div>;
+}
+
+const memberPayload = ({ id, ...row }) => ({ ...row, birth_date: row.birth_date || null });
+
+function AccountEditor({ account, role, onClose, onSaved }) {
+  const [permissions, setPermissions] = useState(account?.permissions ?? MODULES.map(([id]) => id));
+  const [members, setMembers] = useState([blankMember]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const family = role === 'family';
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const data = { name: form.get('name'), email: form.get('email'), username: form.get('username'), role, permissions };
+    if (form.get('password')) data.password = form.get('password');
+    if (!account && family) data.members = members.map(memberPayload);
+    setBusy(true);
+    setError('');
+    try {
+      const result = await portalRequest(account ? 'accounts/' + account.id + '/' : 'accounts/', {
+        method: account ? 'PATCH' : 'POST', data,
+      });
+      onSaved(result);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Modal title={account ? (family ? 'Edit Family Login' : 'Edit Individual / Credentials')
+    : family ? 'Create Family Account' : 'Add Individual'} onClose={onClose}>
+    <form className="portal-form" onSubmit={submit}>
+      <div className="portal-grid">
+        <Field label={family ? 'Family name' : 'Full name'} name="name" defaultValue={account?.name || ''} maxLength={160} required />
+        <Field label="Email" type="email" name="email" defaultValue={account?.email || ''} required />
+        <Field label="Username" name="username" defaultValue={account?.username || ''} maxLength={80} required />
+        <Field label={account ? 'New password (optional)' : 'Initial password'} name="password" type="password"
+          autoComplete="new-password" minLength={8} maxLength={128} required={!account} />
+      </div>
+      <Permissions values={permissions} onChange={setPermissions} />
+      {!account && family && <>
+        {members.map((value, index) => <fieldset key={index}><legend>Member {index + 1}</legend>
+          <MemberFields value={value} onChange={(next) => setMembers(members.map((row, i) => i === index ? next : row))} />
+          {members.length > 1 && <button type="button" className="portal-danger"
+            onClick={() => setMembers(members.filter((_, i) => i !== index))}>Remove member</button>}
+        </fieldset>)}
+        <button type="button" onClick={() => setMembers([...members, blankMember])}>＋ Add member</button>
+      </>}
+      <ErrorText message={error} />
+      <div className="portal-actions"><button className="portal-primary" disabled={busy}>{busy ? 'Saving…' : 'Save account'}</button>
+        <button type="button" onClick={onClose}>Cancel</button></div>
+    </form>
+  </Modal>;
+}
+
+function MemberEditor({ account, member, onClose, onSaved }) {
+  const [value, setValue] = useState(member ?? blankMember);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await portalRequest('accounts/' + account.id + '/members/' + (member ? member.id + '/' : ''), {
+        method: 'POST', data: memberPayload(value),
+      });
+      onSaved();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Modal title={member ? 'Edit Family Member' : 'Add Family Member'} onClose={onClose}>
+    <form className="portal-form" onSubmit={submit}><MemberFields value={value} onChange={setValue} />
+      <ErrorText message={error} /><button className="portal-primary" disabled={busy}>Save member</button></form>
+  </Modal>;
+}
+
+const statusBadge = (row) => <Badge tone={row.active ? 'green' : 'red'}>{row.active ? 'Active' : 'Disabled'}</Badge>;
+const preview = (row, label) => <Link className="portal-button" to={ADMIN_PATH + '/preview/' + row.id}>{label}</Link>;
+const prefixFor = (row) => 'accounts/' + row.id + '/';
+
+const documentPages = { holding: 'funds', policy: 'policies', investment: 'investments' };
+const documentNames = { holding: 'Mutual fund CAS', policy: 'Insurance policy', investment: 'Investment statement' };
+const quantity = (count, singular, plural = singular + 's') => count + ' ' + (count === 1 ? singular : plural);
+
+function AdminDashboard({ accounts, workspace, onAdd, onPermissions, openDocument }) {
+  const [search, setSearch] = useState('');
+  const [type, setType] = useState('all');
+  const [page, setPage] = useState(1);
+  const [selectedDocument, setSelectedDocument] = useState(null);
+  const size = 8;
+  const holdings = recordsOf(workspace.records, 'holding');
+  const policies = recordsOf(workspace.records, 'policy');
+  const active = accounts.filter((row) => row.active).length;
+  const families = accounts.filter((row) => row.role === 'family').length;
+  const latestPending = holdings.filter((row) => latestValue(row) == null).length;
+  const stats = [
+    [Users, 'Client accounts', accounts.length, (accounts.length - families) + ' individual · ' + families + ' family'],
+    [UserCheck, 'Active accounts', active, (accounts.length - active) + ' disabled'],
+    [TrendingUp, 'Estimated mutual fund value', latestPending > 0 && latestPending === holdings.length ? 'Pending' : money(add(holdings, latestValue)),
+      latestPending ? quantity(latestPending, 'holding') + ' awaiting NAV' : quantity(holdings.length, 'holding')],
+    [FileText, 'Uploaded documents', workspace.documents.length, quantity(policies.length, 'insurance policy', 'insurance policies') + ' recorded'],
+  ];
+  const query = search.trim().toLowerCase();
+  const filtered = accounts.filter((row) => (type === 'all' || row.role === type)
+    && [row.name, row.email, row.username].some((value) => value.toLowerCase().includes(query)));
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / size)));
+  const recentDocuments = workspace.documents.slice(0, 4);
+  const names = new Map(accounts.map((account) => [account.id, account.name]));
+  const accountHeadings = ['Account', 'Mutual funds', 'Insurance', 'Module access', 'Status', 'Actions'];
+  const accountRows = filtered.slice((currentPage - 1) * size, currentPage * size).map((row) => {
+    const ownFunds = holdings.filter((asset) => asset.account === row.id);
+    const ownPolicies = policies.filter((asset) => asset.account === row.id);
+    return [row.id, [
+      <><strong>{row.name}</strong><small>{row.role === 'family' ? 'Family' : 'Individual'} · {row.email}</small></>,
+      <><strong>{known(ownFunds, latestValue)}</strong><small>{quantity(ownFunds.length, 'scheme')}</small></>,
+      <><strong>{quantity(ownPolicies.length, 'policy', 'policies')}</strong><small>{money(add(ownPolicies, annualPremium))} annual premium</small></>,
+      quantity(row.permissions.length, 'module'), statusBadge(row),
+      <div className="portal-actions"><button onClick={() => onPermissions(row)}>Permissions</button>{preview(row, 'Preview')}</div>,
+    ]];
+  });
+
+  return <div className="workspace-dashboard">
+    <header className="workspace-dashboard__header">
+      <div><h1>Dashboard</h1><p>Manage client accounts and review portfolio activity.</p></div>
+      <div className="portal-actions">
+        <button className="portal-primary" onClick={() => onAdd('client')}><Plus size={16} /> New Individual</button>
+        <button onClick={() => onAdd('family')}><Users size={16} /> New Family</button>
+      </div>
+    </header>
+    <dl className="workspace-dashboard__stats" aria-label="Workspace overview">
+      {stats.map(([Icon, label, value, note]) => <div key={label} className="workspace-dashboard__stat">
+        <dt><span className="workspace-dashboard__icon"><Icon size={17} aria-hidden="true" /></span>{label}</dt>
+        <dd><strong>{value}</strong><small>{note}</small></dd>
+      </div>)}
+    </dl>
+    <Panel title="Client Portfolio Summary">
+      <div className="portal-actions workspace-dashboard__filters">
+        <Field label="Search accounts" type="search" placeholder="Name, email, or username" value={search}
+          onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
+        <Select label="Account type" choices={[[ 'all', 'All accounts' ], ['client', 'Individual'], ['family', 'Family']]}
+          aria-label="Account type" value={type} onChange={(event) => { setType(event.target.value); setPage(1); }} />
+      </div>
+      {accountRows.length ? <>
+        <div className="workspace-dashboard__account-table"><Table headings={accountHeadings} rows={accountRows} /></div>
+        <ul className="workspace-dashboard__account-cards" aria-label="Client portfolios">
+          {accountRows.map(([id, [account, funds, insurance, modules, status, actions]]) => (
+            <li key={id}>
+              <div className="workspace-dashboard__account-title"><div>{account}</div>{status}</div>
+              <Details entries={[[accountHeadings[1], funds], [accountHeadings[2], insurance], [accountHeadings[3], modules]]} />
+              {actions}
+            </li>
+          ))}
+        </ul>
+      </> : <p className="portal-empty">{accounts.length
+        ? 'No accounts match your filters.'
+        : 'No portal accounts yet. Create an individual or family account to begin.'}</p>}
+      <Pager page={currentPage} setPage={setPage} total={filtered.length} size={size} />
+    </Panel>
+    <Panel title="Recent uploads" action={<Link className="portal-button" to={ADMIN_PATH + '/documents'}>
+      All documents <ArrowRight size={15} aria-hidden="true" /></Link>}>
+      {recentDocuments.length ? <ul className="workspace-dashboard__uploads">{recentDocuments.map((document) => (
+        <li key={document.id}>
+          <button onClick={() => setSelectedDocument(document)}>
+            <span className="workspace-dashboard__icon"><FileText size={17} aria-hidden="true" /></span>
+            <span><strong>{document.name}</strong><small>{names.get(document.account_id) || 'Client'} · {dateLabel(document.created_at)}</small></span>
+            <ArrowRight className="workspace-dashboard__upload-arrow" size={16} aria-hidden="true" />
+          </button>
+        </li>
+      ))}</ul> : <p>No statements or policies have been uploaded yet.</p>}
+    </Panel>
+    {selectedDocument && <Modal title={selectedDocument.name} onClose={() => setSelectedDocument(null)}>
+      <div className="portal-form">
+        <Details entries={[
+          ['Account', names.get(selectedDocument.account_id)], ['Type', documentNames[selectedDocument.kind]],
+          ['Uploaded', dateLabel(selectedDocument.created_at)], ['Imported rows', String(selectedDocument.count)],
+        ]} />
+        <div className="portal-actions"><button className="portal-primary" onClick={() => openDocument(selectedDocument)}>
+          View client records <ArrowRight size={15} aria-hidden="true" /></button></div>
+      </div>
+    </Modal>}
+  </div>;
+}
+
+function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions, onFamily }) {
+  const [search, setSearch] = useState('');
+  const matches = accounts.filter((row) => (row.role === 'family') === family);
+  const display = matches.filter((row) => [row.name, row.email, row.username].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())));
+  const familyIds = new Set(matches.map((row) => row.id));
+  const familyAssets = workspace.records.filter((row) => familyIds.has(row.account));
+  return <>
+    <Heading title={family ? 'Family Accounts' : 'Individual Client Accounts'}
+      description={family ? 'One household login with separate member portfolios.' : 'Manage clients with independent portal accounts.'}>
+      <button className="portal-primary" onClick={() => open(null, family ? 'family' : 'client')}>{family ? '＋ Create Family Account' : '＋ Add Individual'}</button>
+    </Heading>
+    <div className="portal-actions">
+      <button className={!family ? 'portal-gold' : ''} onClick={() => go('clients')}>Individual Clients</button>
+      <button className={family ? 'portal-gold' : ''} onClick={() => go('families')}>Family Accounts</button>
+    </div>
+    {family && <Metrics items={[
+      ['Family Accounts', matches.length], ['Total Members', add(matches, (row) => row.members.length)],
+      ['MF Holdings', recordsOf(familyAssets, 'holding').length], ['Insurance Policies', recordsOf(familyAssets, 'policy').length],
+    ]} />}
+    <Panel><Field label={family ? 'Search family accounts' : 'Search individual clients'} type="search" value={search}
+      onChange={(event) => setSearch(event.target.value)} /></Panel>
+    {!display.length && <p className="portal-empty">No matching accounts.</p>}
+    <div className="portal-cards">{display.map((row) => {
+      const assets = workspace.records.filter((asset) => asset.account === row.id);
+      const funds = recordsOf(assets, 'holding');
+      return <article className="portal-account-card" key={row.id}>
+        <div className="portal-panel-heading"><h3>{row.name}</h3>{statusBadge(row)}</div>
+        <small>{row.email}</small><p>Client ID {row.id} · Username {row.username}</p>
+        {family && <p>{row.members.length} members · {funds.length} schemes · {recordsOf(assets, 'policy').length} policies<br />
+          Estimated MF value <strong>{known(funds, latestValue)}</strong></p>}
+        <p>{row.permissions.length} enabled modules</p>
+        <div className="portal-actions">
+          {family && <button className="portal-primary" onClick={() => onFamily(row)}>View Family →</button>}
+          <button onClick={() => open(row, row.role)}>{family ? 'Edit Family Login' : 'Edit / Credentials'}</button>
+          <button onClick={() => onPermissions(row)}>Permissions</button>
+          <button onClick={() => toggle(row)}>{row.active ? 'Disable' : 'Enable'}</button>
+          {family && preview(row, 'Preview')}
+        </div>
+      </article>;
+    })}</div>
+  </>;
+}
+
+function AccountPicker({ accounts, selected, setSelected, label = 'Select client account', all = false }) {
+  return <Select label={label} value={selected} onChange={(event) => setSelected(event.target.value)}
+    choices={[[ '', all ? 'All Clients' : 'Choose an account' ], ...accounts.map((row) => [row.id, row.name + ' · ' + row.id])]} />;
+}
+
+function PermissionEditor({ account, reload }) {
+  const [permissions, setPermissions] = useState(account.permissions);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await portalRequest(prefixFor(account), { method: 'PATCH', data: { permissions } });
+      setNotice('Permissions saved.');
+      reload();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Panel title={'Visible Modules for ' + account.name}>
+    <form className="portal-form" onSubmit={save}><Permissions values={permissions} onChange={setPermissions} />
+      <ErrorText message={error} />{notice && <p role="status">{notice}</p>}
+      <div className="portal-actions"><button className="portal-primary" disabled={busy}>Save Permissions</button>{preview(account, 'Preview Client View')}</div>
+    </form>
+  </Panel>;
+}
+
+function AdminDocuments({ workspace, byId, go, onView, canUpload, openUpload }) {
+  const [search, setSearch] = useState('');
+  const [type, setType] = useState('');
+  const documents = workspace.documents;
+  const results = documents.filter((row) => (!type || row.kind === type)
+    && [row.name, byId(row.account_id)?.name].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())));
+  return <>
+    <Heading title="Uploaded Documents" description="Review imported documents and the records they produced.">
+      <button className="portal-primary" onClick={canUpload ? openUpload : () => go('funds')}>⇧ Upload MF CAS</button>
+    </Heading>
+    <Metrics items={[
+      ['Total Documents', documents.length], ['Mutual Fund CAS', documents.filter((row) => row.kind === 'holding').length],
+      ['Insurance Policies', documents.filter((row) => row.kind === 'policy').length], ['Imported Rows', add(documents, (row) => row.count)],
+    ]} />
+    <Panel title="Document Listing"><div className="portal-actions">
+      <Field label="Search client or document name" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+      <Select label="Document type" value={type} onChange={(event) => setType(event.target.value)}
+        choices={[[ '', 'All types' ], ['holding', 'Mutual Fund CAS'], ['policy', 'Insurance Policy'], ['investment', 'Investment statement']]} />
+    </div><DocumentTable documents={results} accountById={byId} onView={onView} /></Panel>
+  </>;
+}
+
+function FamilyDetail({ account, workspace, edit, onMember, onUpload, go }) {
+  const [member, setMember] = useState(null);
+  const rows = workspace.records.filter((row) => row.account === account.id);
+  const docs = workspace.documents.filter((row) => row.account_id === account.id);
+  const policies = recordsOf(scoped(rows, member), 'policy');
+  const funds = recordsOf(scoped(rows, member), 'holding');
+  return <>
+    <Heading label="Family Accounts" title={account.name} description="Manage member profiles and inspect household records.">
+      <button onClick={() => go('families')}>← All Families</button>
+    </Heading>
+    <div className="portal-hero"><div><Badge tone="gold">Family account · {account.id}</Badge><h2>{account.name}</h2>
+      <p>{account.members.length} members · {account.username} · {account.email}</p></div>
+      <div className="portal-actions"><button className="portal-gold" onClick={() => onMember(null)}>＋ Add Family Member</button>
+        <button onClick={edit}>Edit Family Login</button>{preview(account, 'Preview Family Portal')}</div>
+    </div>
+    <Metrics items={[
+      ['Family Members', account.members.length], ['MF Estimated Value', known(recordsOf(rows, 'holding'), latestValue)],
+      ['Insurance Policies', recordsOf(rows, 'policy').length], ['Annual Premium', money(add(recordsOf(rows, 'policy'), annualPremium))],
+    ]} />
+    <Panel title="Member Directory"><MemberCards account={account} workspace={{ records: rows, documents: docs }} onView={setMember}
+      onEdit={onMember} onUpload={onUpload} /></Panel>
+    <Panel title="Member-wise Records" action={<button onClick={() => onUpload(member)}>⇧ Upload Member PDF</button>}>
+      <Select label="View records of" value={member || ''} onChange={(event) => setMember(Number(event.target.value) || null)}
+        choices={[[ '', 'Entire Family' ], ...account.members.map((row) => [row.id, row.name + ' · ' + row.relationship])]} />
+      <h3>Mutual Fund Holdings ({funds.length})</h3><HoldingTable rows={funds} account={account} />
+      <h3>Insurance Policies ({policies.length})</h3>
+      <Table headings={['Family member', 'Policy', 'Type', 'Cover', 'Annual premium']}
+        rows={policies.map((row) => [row.id, [memberName(account, row.member), row.data.name, row.data.policy_type,
+          money(row.data.cover), money(annualPremium(row))]])} />
+      <h3>Documents</h3><DocumentTable documents={member ? docs.filter((row) => row.member_id === member) : docs}
+        accountById={() => account} showAccount={false} />
+    </Panel>
+  </>;
+}
+
+export function AdminWorkspace({ page, accounts, selected, setSelected, workspace, categories, reload, go }) {
+  const [modal, setModal] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [error, setError] = useState('');
+  const byId = (id) => accounts.find((row) => row.id === Number(id));
+  const account = byId(selected);
+  const ownerName = (row) => {
+    const owner = byId(row.account);
+    return owner ? owner.name + (row.member ? ' · ' + memberName(owner, row.member) : '') : '—';
+  };
+  const openAccount = (row, role) => setModal({ account: row, role, type: 'account' });
+  const onSaved = () => { setModal(null); setError(''); reload(); };
+  const goAccount = (row, next) => { setSelected(String(row.id)); go(next); };
+  const openDocument = (row) => goAccount({ id: row.account_id }, documentPages[row.kind]);
+  const openUpload = (kind, member = null) => account && setModal({ account, kind, member, type: 'upload' });
+  const onPolicy = (row) => setModal({ account: row ? byId(row.account) : account, row, kind: 'policy', type: 'record' });
+  const records = account ? workspace.records.filter((row) => row.account === account.id) : workspace.records;
+
+  async function changeAccount(row) {
+    const action = row.active ? 'Disable ' : 'Enable ';
+    if (!window.confirm(action + row.name + '?')) return;
+    try {
+      await portalRequest(prefixFor(row), { method: 'PATCH', data: { active: !row.active } });
+      reload();
+    } catch (failure) {
+      setError(failure.message);
+    }
+  }
+
+  async function deletePolicy(row) {
+    if (!window.confirm('Delete ' + row.data.name + '?')) return;
+    try {
+      await portalRequest('accounts/' + row.account + '/records/policy/' + row.id + '/', { method: 'DELETE' });
+      reload();
+    } catch (failure) {
+      setError(failure.message);
+    }
+  }
+
+  let content;
+  switch (page) {
+    case 'clients':
+    case 'families':
+      content = <Accounts key={page} family={page === 'families'} accounts={accounts} workspace={workspace} go={go}
+        open={openAccount} toggle={changeAccount} onPermissions={(row) => goAccount(row, 'permissions')} onFamily={(row) => goAccount(row, 'family-detail')} />;
+      break;
+    case 'family-detail':
+      content = account?.role === 'family'
+        ? <FamilyDetail key={account.id} account={account} workspace={workspace} go={go}
+          edit={() => openAccount(account, account.role)} onMember={(member) => setModal({ type: 'member', account, member })}
+          onUpload={(member) => openUpload('policy', member)} />
+        : <Panel title="Family Accounts"><button onClick={() => go('families')}>Choose a family</button></Panel>;
+      break;
+    case 'permissions':
+      content = <>
+        <Heading label="Access Control" title="Module Permissions" description="Choose which modules each account can access." />
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} /></Panel>
+        {account && <PermissionEditor key={account.id} account={account} reload={reload} />}
+      </>;
+      break;
+    case 'documents':
+      content = <AdminDocuments workspace={workspace} byId={byId} go={go} canUpload={Boolean(account)} openUpload={() => openUpload('holding')}
+        onView={openDocument} />;
+      break;
+    case 'funds':
+      content = <HoldingPage rows={account ? recordsOf(records, 'holding') : []} account={account} admin openUpload={account ? () => openUpload('holding') : undefined}>
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} /></Panel>
+      </HoldingPage>;
+      break;
+    case 'investments': {
+      const investments = recordsOf(records, 'investment');
+      const docs = workspace.documents.filter((row) => row.kind === 'investment' && (!account || row.account_id === account.id));
+      content = <>
+        <Heading title="Client Investment Portfolios" description="Inspect client investments, sources, and member ownership." />
+        <Metrics items={[
+          ['Investments', investments.length], ['Total Invested', known(investments, (row) => row.data.invested)],
+          ['Current Value', known(investments, (row) => row.data.value)], ['Categories', new Set(investments.map((row) => row.category)).size],
+        ]} />
+        <Panel title="Investment Listing"><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all />
+          <InvestmentTable rows={investments} showOwner owner={ownerName} onView={setDetail} /></Panel>
+        <Panel title="Investment Documents"><DocumentTable documents={docs} accountById={byId} /></Panel>
+      </>;
+      break;
+    }
+    case 'masters':
+      content = <Masters categories={categories} reload={reload} />;
+      break;
+    case 'policies':
+    case 'insurance-life':
+    case 'insurance-health':
+    case 'insurance-general':
+      content = <PolicyPage key={page + selected} page={page} rows={recordsOf(records, 'policy')} account={account} admin
+          onEdit={onPolicy} onDelete={deletePolicy} onUpload={account ? () => openUpload('policy') : undefined}
+          nameFor={ownerName} go={go} reload={reload}>
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all /></Panel>
+      </PolicyPage>;
+      break;
+    default:
+      content = <AdminDashboard accounts={accounts} workspace={workspace} onAdd={(role) => openAccount(null, role)}
+        openDocument={openDocument} onPermissions={(row) => goAccount(row, 'permissions')} />;
+  }
+  return <>
+    <ErrorText message={error} />
+    {content}
+    {detail && <InvestmentDetail row={detail} account={byId(detail.account)} onClose={() => setDetail(null)} />}
+    {modal?.type === 'account' && <AccountEditor account={modal.account} role={modal.role} onClose={() => setModal(null)}
+      onSaved={(row) => { onSaved(); if (!modal.account && row.role === 'family') goAccount(row, 'family-detail'); }} />}
+    {modal?.type === 'member' && <MemberEditor account={modal.account} member={modal.member} onClose={() => setModal(null)} onSaved={onSaved} />}
+    {modal?.type === 'upload' && <UploadForm kind={modal.kind} initialMember={modal.member} account={modal.account}
+      categories={categories} prefix={prefixFor(modal.account)} onClose={() => setModal(null)} onSaved={onSaved} />}
+    {modal?.type === 'record' && (modal.account ? <RecordForm kind={modal.kind} row={modal.row} account={modal.account}
+      categories={categories} investments={[]} prefix={prefixFor(modal.account)} onClose={() => setModal(null)} onSaved={onSaved} />
+      : <Modal title="Add Insurance Policy" onClose={() => setModal(null)}><p className="portal-form">Choose a client account first.</p></Modal>)}
+  </>;
+}
