@@ -1,4 +1,6 @@
 import hashlib
+import math
+from collections import Counter
 
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
@@ -285,6 +287,27 @@ def import_keys(kind, data):
     return [('name', data['name'].strip().casefold())]
 
 
+def fill_missing_statement_nav(document, data):
+    isin_counts = Counter(item.get('isin', '').upper() for item in data)
+    quotes = {
+        item['isin'].upper(): item
+        for item in data
+        if item.get('isin') and isin_counts[item['isin'].upper()] == 1 and (item.get('statement_nav') or 0) > 0
+    }
+    updated = []
+    for record in Record.objects.select_for_update().filter(
+        document=document, account=document.account, member=document.member, kind='holding',
+    ):
+        quote = quotes.get(record.data.get('isin', '').upper())
+        if quote and record.data.get('statement_nav') is None and math.isclose(
+            record.data['units'], quote['units'], rel_tol=0, abs_tol=1e-8,
+        ):
+            record.data['statement_nav'] = quote['statement_nav']
+            updated.append(record)
+    Record.objects.bulk_update(updated, ['data'])
+    return len(updated)
+
+
 class ImportView(PortalView):
     @transaction.atomic
     def post(self, request, kind, account_id=None):
@@ -303,7 +326,12 @@ class ImportView(PortalView):
         category = selected_category(kind, payload.get('category'), lock=True)
         data = [validate_record_data(kind, item) for item in payload['rows']]
         fingerprint = hashlib.sha256(f'{getattr(member, "pk", "")}:{payload["fingerprint"]}'.encode()).hexdigest()
-        if Document.objects.filter(account=account, kind=kind, fingerprint=fingerprint).exists():
+        document = Document.objects.filter(account=account, member=member, kind=kind, fingerprint=fingerprint).first()
+        if document:
+            if kind == 'holding':
+                updated = fill_missing_statement_nav(document, data)
+                if updated:
+                    return Response({'id': document.id, 'count': updated, 'updated': True})
             raise ValidationError('This document was already imported for the selected owner.')
         existing = Record.objects.filter(account=account, member=member, kind=kind, category=category)
         keys = {key for row in existing for key in import_keys(kind, row.data)}

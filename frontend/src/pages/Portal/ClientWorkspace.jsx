@@ -72,7 +72,8 @@ export function ClientWorkspace({ page, account, member, setMember, workspace, c
       </>;
       break;
     case 'mutual':
-      content = <HoldingPage rows={holdings} account={account} openUpload={canUpload('mutual') ? () => upload('holding') : undefined} />;
+      content = <HoldingPage rows={holdings} account={account} member={member} preview={readonly}
+        openUpload={canUpload('mutual') ? () => upload('holding') : undefined} />;
       break;
     case 'insurance':
     case 'insurance-life':

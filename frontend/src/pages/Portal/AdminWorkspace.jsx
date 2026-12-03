@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileText, Plus, TrendingUp, UserCheck, Users } from 'lucide-react';
-import { Badge, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
+import { AccountTypeBadge, Badge, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
 import { ADMIN_PATH, MODULES, RELATIONSHIPS, add, annualPremium, dateLabel, known, latestValue, memberName, money, options, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
-import { Details, DocumentTable, HoldingPage, HoldingTable, MemberCards, PolicyPage } from './Portfolio.jsx';
+import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage } from './Portfolio.jsx';
+import { HoldingsWorkspace } from './HoldingsWorkspace.jsx';
 import { InvestmentDetail, InvestmentTable } from './Investments.jsx';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
 import { Masters } from './Masters.jsx';
@@ -244,7 +245,9 @@ function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions
       const assets = workspace.records.filter((asset) => asset.account === row.id);
       const funds = recordsOf(assets, 'holding');
       return <article className="portal-account-card" key={row.id}>
-        <div className="portal-panel-heading"><h3>{row.name}</h3>{statusBadge(row)}</div>
+        <div className="portal-panel-heading"><h3>{row.name}</h3><div className="portal-actions">
+          <AccountTypeBadge role={row.role} />{statusBadge(row)}
+        </div></div>
         <small>{row.email}</small><p>Client ID {row.id} · Username {row.username}</p>
         {family && <p>{row.members.length} members · {funds.length} schemes · {recordsOf(assets, 'policy').length} policies<br />
           Estimated MF value <strong>{known(funds, latestValue)}</strong></p>}
@@ -416,9 +419,10 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         onView={openDocument} />;
       break;
     case 'funds':
-      content = <HoldingPage rows={account ? recordsOf(records, 'holding') : []} account={account} admin openUpload={account ? () => openUpload('holding') : undefined}>
-        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} /></Panel>
-      </HoldingPage>;
+      content = <HoldingsWorkspace key={account?.id ?? 'none'} accounts={accounts} account={account} onSelectAccount={setSelected}
+        rows={account ? recordsOf(records, 'holding') : []}
+        documents={workspace.documents.filter((row) => row.kind === 'holding' && row.account_id === account?.id)}
+        reload={reload} />;
       break;
     case 'investments': {
       const investments = recordsOf(records, 'investment');

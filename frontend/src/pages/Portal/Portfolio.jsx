@@ -1,35 +1,103 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Panel, Select, Table } from './components.jsx';
 import { ADMIN_PATH, POLICY_TYPES, add, annualPremium, dateLabel, holdingChange, known, latestValue, memberName, money, options, policyGroup, recordsOf, statementValue } from './data.js';
 import { portalRequest } from './api.js';
 
-export function HoldingTable({ rows, account }) {
+const navFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 6 });
+const formatNav = (value) => value > 0 ? navFormat.format(value) : 'Pending';
+
+export function HoldingTable({ rows, account, onFieldChange, disabled, emptyMessage }) {
   const family = account?.role === 'family';
-  return <Table headings={[...(family ? ['Family member'] : []), 'Scheme / ISIN', 'Closing units', 'Statement NAV', 'Latest NAV',
+  return <div className="portal-holding-table"><Table scrollLabel="Holdings table" keepHeadings={Boolean(emptyMessage)}
+    headings={[...(family ? ['Family member'] : []), 'Scheme / ISIN', 'Closing units', 'Statement NAV', 'Latest NAV',
     'NAV change', 'Statement value', 'Latest estimated value', 'Value change', 'NAV date', 'Source']}
-    rows={rows.map((row) => [row.id, [
-      ...(family ? [memberName(account, row.member)] : []),
-      <><strong>{row.data.name}</strong><small>{row.data.isin || row.data.code || '—'}</small></>,
-      row.data.units.toLocaleString('en-IN'), money(row.data.statement_nav), money(row.data.latest_nav),
-      holdingChange(row) == null ? 'Pending' : ((row.data.latest_nav / row.data.statement_nav - 1) * 100).toFixed(2) + '%',
-      money(statementValue(row)), money(latestValue(row)), money(holdingChange(row)), dateLabel(row.data.nav_date),
-      <><Badge tone="gold">CAS extracted</Badge><small>{row.document_name}</small></>,
-    ]])} empty="No mutual fund records imported." />;
+    rows={rows.map((row, index) => {
+      const hasUnits = Number(row.data.units) > 0;
+      const change = hasUnits ? holdingChange(row) : null;
+      const tone = change > 0 ? 'portal-holding-gain' : change < 0 ? 'portal-holding-loss' : '';
+      const navChange = change == null ? null : ((row.data.latest_nav - row.data.statement_nav) / row.data.statement_nav * 100);
+      const edit = (key, label, props = {}) => <input {...props} aria-label={label + ' for holding ' + (index + 1)}
+        value={row.data[key] ?? ''} disabled={disabled}
+        onChange={(event) => onFieldChange(index, key, event.target.value)} />;
+      return [row.id, [
+        ...(family ? [memberName(account, row.member)] : []),
+        onFieldChange ? <div className="portal-ocr-scheme">
+          {edit('name', 'Scheme name', { required: true, maxLength: 250 })}
+          {edit('isin', 'ISIN', { maxLength: 12, placeholder: 'ISIN (optional)' })}
+        </div> : <><strong>{row.data.name}</strong><small>{row.data.isin || row.data.code || '—'}</small></>,
+        onFieldChange ? edit('units', 'Closing units', { required: true, type: 'number', step: 'any', min: 0 })
+          : row.data.units.toLocaleString('en-IN', { maximumFractionDigits: 12 }),
+        onFieldChange ? edit('statement_nav', 'Statement NAV', { type: 'number', step: 'any', min: 0, placeholder: 'Pending' })
+          : <>{formatNav(row.data.statement_nav)}{row.data.statement_nav > 0 && <small>CAS PDF</small>}</>,
+        formatNav(row.data.latest_nav),
+        <span className={tone}>{navChange == null ? 'Pending' : (navChange > 0 ? '+' : '') + navChange.toFixed(2) + '%'}</span>,
+        money(hasUnits ? statementValue(row) : null), <strong>{money(hasUnits ? latestValue(row) : null)}</strong>,
+        <span className={tone}>{change > 0 ? '+' : ''}{money(change)}</span>,
+        row.data.nav_date ? <>{dateLabel(row.data.nav_date)}{row.data.latest_nav_source && <small>{row.data.latest_nav_source}</small>}</> : 'Pending',
+        <><Badge tone="gold">{onFieldChange ? 'Review OCR' : 'CAS extracted'}</Badge><small>{row.document_name}</small></>,
+      ]];
+    })} empty={emptyMessage || 'No mutual fund records imported.'} /></div>;
 }
 
-export function HoldingPage({ rows, account, openUpload, admin, children }) {
+function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload }) {
+  const [refresh, setRefresh] = useState(0);
+  const [quotes, setQuotes] = useState(null);
+  const ids = rows.map((row) => row.id).join(',');
+  const endpoint = admin || preview ? 'accounts/' + account.id + '/holding-valuations/' : 'holding-valuations/';
+  const requestKey = JSON.stringify([endpoint, member, ids, Boolean(preview), refresh]);
+  const current = quotes?.key === requestKey ? quotes : null;
+  useEffect(() => {
+    const [url, owner, rowIds, isPreview] = JSON.parse(requestKey);
+    if (!rowIds) return;
+    let active = true;
+    portalRequest(url, {
+      method: 'POST', data: { member: owner ?? null },
+      params: isPreview ? { preview: 1 } : undefined,
+    }).then((result) => {
+      if (active) setQuotes({ key: requestKey, ...result });
+    }).catch((error) => {
+      if (active) setQuotes({ key: requestKey, notice: error.message });
+    });
+    return () => { active = false; };
+  }, [requestKey]);
+
+  const valued = rows.map((row) => {
+    const quote = current?.valuations?.[row.id];
+    return quote ? { ...row, data: {
+      ...row.data, latest_nav: quote.latest_nav, nav_date: quote.nav_date, latest_nav_source: quote.latest_nav_source,
+    } } : row;
+  });
+  const missingStatementNav = valued.filter((row) => !(row.data.statement_nav > 0)).length;
+  const missingLatestNav = valued.filter((row) => !(row.data.latest_nav > 0)).length;
+  return <Panel title={'Holdings · ' + rows.length + (rows.length === 1 ? ' scheme' : ' schemes')}
+    action={rows.length > 0 && <div className="portal-actions">
+      {missingStatementNav > 0 && openUpload && <button onClick={openUpload}>Upload CAS for Statement NAV</button>}
+      <button onClick={() => setRefresh((value) => value + 1)} disabled={!current}>Refresh Latest NAV</button>
+    </div>}>
+    {missingStatementNav > 0 && <p>{missingStatementNav} {missingStatementNav === 1 ? 'holding is' : 'holdings are'} missing Statement NAV.
+      {openUpload && ' Upload the original CAS PDF to update these holdings.'}</p>}
+    {rows.length > 0 && (!current ? <p role="status">Looking up Latest NAV by ISIN…</p>
+      : missingLatestNav > 0 && <p>{missingLatestNav} {missingLatestNav === 1 ? 'holding is' : 'holdings are'} missing Latest NAV from AMFI.</p>)}
+    {current?.notice && <p role="status">{current.notice}</p>}
+    <HoldingTable rows={valued} account={account} emptyMessage={emptyMessage} />
+    {rows.length > 0 && <p>Statement NAV comes from the CAS PDF. Latest NAV comes from AMFI by ISIN. The comparison requires both NAVs.</p>}
+  </Panel>;
+}
+
+export function HoldingPage({ rows, account, openUpload, admin, member, preview, children }) {
+  const emptyMessage = admin && !account ? 'Select a client account to see its holdings.'
+    : openUpload ? 'No holdings yet. Upload a CAS PDF to populate this table.'
+      : 'No holdings imported for this selection.';
   return <>
     <Heading label={admin ? undefined : 'Client Portal'} title={admin ? 'Mutual Fund Holdings' : 'Mutual Fund Analysis'}
       description="Compare statement NAV against the latest available NAV.">
-      {openUpload && <button className="portal-primary" onClick={openUpload}>⇧ Upload MF CAS PDF</button>}
+      {(admin || openUpload) && <button className="portal-primary" disabled={!openUpload} onClick={openUpload}>⇧ Upload MF CAS PDF</button>}
     </Heading>
     {children}
-    <Panel title={'Mutual Fund Holdings · ' + rows.length + ' schemes'}>
-      <p>{rows.filter((row) => holdingChange(row) == null).length} holdings awaiting NAV comparison</p>
-      <HoldingTable rows={rows} account={account} />
-      <p>Estimated values use the CAS closing units. NAV values remain pending when unavailable.</p>
-    </Panel>
+    {account ? <HoldingsResults key={account.id} rows={rows} account={account} member={member} preview={preview}
+      admin={admin} emptyMessage={emptyMessage} openUpload={openUpload} />
+      : <Panel title="Holdings · 0 schemes"><HoldingTable rows={[]} emptyMessage={emptyMessage} /></Panel>}
   </>;
 }
 

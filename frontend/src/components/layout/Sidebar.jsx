@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Calculator, Files, FileText, KeyRound, LayoutDashboard, LogOut, PieChart, Shield,
+import { Calculator, FileText, KeyRound, LayoutDashboard, LogOut, PieChart, Shield,
   SlidersHorizontal, TrendingUp, User, Users, Wallet } from 'lucide-react';
 import logo from '../../assets/images/logo-small.png';
 import { logout, getUserEmail } from '../../services/authService.js';
@@ -15,7 +15,6 @@ const NAV_GROUPS = [
     { to: ADMIN_PATH + '/permissions', label: 'Module Permissions', icon: KeyRound },
   ] },
   { label: 'Portfolios', items: [
-    { to: ADMIN_PATH + '/documents', label: 'Uploaded Documents', icon: Files },
     { to: ADMIN_PATH + '/funds', label: 'Mutual Fund Holdings', icon: TrendingUp },
     { to: ADMIN_PATH + '/investments', label: 'Investment Portfolio', icon: Wallet },
     { to: ADMIN_PATH + '/policies', label: 'Insurance Policies', icon: Shield,

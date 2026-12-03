@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAS holdings review template</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f7f8fa; color: #17233a; font: 15px/1.5 system-ui, sans-serif; }
+    main { max-width: 1480px; margin: 24px auto; padding: 0 16px; }
+    section { background: #fff; border: 1px solid #e1e6ef; border-radius: 12px; padding: clamp(14px, 2vw, 26px); }
+    h1 { font-size: 24px; margin: 0 0 4px; }
+    p { margin: 0 0 16px; color: #566781; }
+    .table-wrap { overflow-x: auto; }
+    .table-wrap:focus-visible { outline: 2px solid #816023; outline-offset: 2px; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+    th, td { padding: 12px; white-space: nowrap; border-bottom: 1px solid #e9edf3; }
+    th { background: #f5f7fa; color: #53627a; font-size: 12px; text-transform: uppercase; }
+    td:first-child { min-width: 260px; white-space: normal; }
+    td small { display: block; color: #566781; }
+    .gain { color: #176c42; }
+    .pending { color: #566781; }
+    .note { margin: 16px 0 0; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main>
+    <section aria-labelledby="review-heading">
+      <h1 id="review-heading">Review extracted holdings</h1>
+      <p>HTML template with sample data.</p>
+      <div class="table-wrap" role="region" aria-label="Holdings table" tabindex="0">
+        <table aria-labelledby="review-heading">
+          <thead>
+            <tr>
+              <th scope="col">Scheme / ISIN</th>
+              <th scope="col">Closing units</th>
+              <th scope="col">Statement NAV</th>
+              <th scope="col">Latest NAV</th>
+              <th scope="col">NAV change</th>
+              <th scope="col">Statement value</th>
+              <th scope="col">Latest estimated value</th>
+              <th scope="col">Value change</th>
+              <th scope="col">NAV date</th>
+              <th scope="col">Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Example Equity Fund – Direct Growth</strong><small>DEMO-001</small></td>
+              <td>200</td><td>₹100</td><td>₹125</td><td class="gain">+25.00%</td><td>₹20,000</td>
+              <td><strong>₹25,000</strong></td><td class="gain">+₹5,000</td>
+              <td><time datetime="2026-11-23">23 Nov 2026</time></td><td>example-cas.pdf</td>
+            </tr>
+            <tr>
+              <td><strong>Example Balanced Fund – Direct Growth</strong><small>DEMO-002</small></td>
+              <td>150</td><td>₹180</td><td class="pending">Pending</td><td class="pending">Pending</td><td>₹27,000</td>
+              <td class="pending">Pending</td><td class="pending">Pending</td><td class="pending">Pending</td><td>example-cas.pdf</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Statement value = closing units × statement NAV. Latest estimated value = closing units × latest NAV. The latest values and changes appear as Pending until the corresponding NAV is available.</p>
+    </section>
+  </main>
+</body>
+</html>

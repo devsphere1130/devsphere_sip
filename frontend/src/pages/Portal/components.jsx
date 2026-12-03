@@ -21,11 +21,13 @@ export function Metrics({ items }) {
   ))}</div>;
 }
 
-export function Table({ headings, rows, empty = 'No records found.' }) {
-  if (!rows.length) return <p className="portal-empty">{empty}</p>;
-  return <div className="portal-table-wrap"><table>
+export function Table({ headings, rows, empty = 'No records found.', scrollLabel, keepHeadings = false }) {
+  if (!rows.length && !keepHeadings) return <p className="portal-empty">{empty}</p>;
+  return <div className="portal-table-wrap" role={scrollLabel ? 'region' : undefined}
+    aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}><table>
     <thead><tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
-    <tbody>{rows.map(([key, cells]) => <tr key={key}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)}</tbody>
+    <tbody>{rows.length ? rows.map(([key, cells]) => <tr key={key}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)
+      : <tr><td className="portal-table-empty" colSpan={headings.length}>{empty}</td></tr>}</tbody>
   </table></div>;
 }
 
@@ -43,11 +45,15 @@ export function Badge({ children, tone = '' }) {
   return <span className={'portal-badge ' + tone}>{children}</span>;
 }
 
+export function AccountTypeBadge({ role }) {
+  return <Badge tone={role === 'family' ? 'gold' : ''}>{role === 'family' ? 'Family' : 'Individual'}</Badge>;
+}
+
 export function ErrorText({ message }) {
   return message ? <p className="portal-error" role="alert">{message}</p> : null;
 }
 
-export function Modal({ title, onClose, children }) {
+export function Modal({ title, onClose, children, wide = false }) {
   const id = useId();
   const dialog = useRef(null);
   useEffect(() => {
@@ -55,7 +61,7 @@ export function Modal({ title, onClose, children }) {
     if (!node.open) node.showModal();
     return () => node.close();
   }, []);
-  return <dialog ref={dialog} className="portal-dialog" aria-labelledby={id} onCancel={(event) => {
+  return <dialog ref={dialog} className={'portal-dialog' + (wide ? ' portal-dialog--wide' : '')} aria-labelledby={id} onCancel={(event) => {
     event.preventDefault();
     onClose?.();
   }}>

@@ -1,6 +1,6 @@
 # Project handoff
 
-Updated 2 December 2026. Start here when resuming work.
+Updated 3 December 2026. Start here when resuming work.
 
 ## What changed
 
@@ -11,7 +11,7 @@ Updated 2 December 2026. Start here when resuming work.
 | Existing tools | Client Reports at `/client-reports`, Calculators at `/calculators`, and Fund Analyzer at `/fund-analyzer` remain available in the same workspace. Client Reports displays plans owned by the signed-in account. The existing plans and the new portal accounts use separate records. |
 | Individual and Family | `/portal/client` and `/portal/family` provide permission-driven views for holdings, insurance, investments, goals, and printable reports. The Family Portal uses one household login with **Entire Family** and member-level views. |
 | Accounts and Masters | Administrators create accounts, manage members and module permissions, and preview an account in read-only mode. The two Masters lists supply the goal and investment category dropdowns in both portals. Deactivated categories remain on historical records. |
-| Uploads | The app processes text-based PDFs in the browser. Users review extracted CAS, insurance, or investment records before confirming import. The database stores the reviewed records and document metadata. |
+| Uploads | In **Mutual Fund Holdings**, choose an individual or family account and select the statement owner for a family. A locked PDF prompts for its opening password. Image-only CAS pages are scanned in the browser using OCR. Review and correct the scanned fields before confirming. The owner’s holdings and CAS document history update after import. **Dashboard → Recent uploads → All documents** shows the combined history. |
 | Local HTTP | Django's `runserver` defaults to HTTP, so local API login can run on `http://localhost:8000`. The deployed configuration defaults to HTTPS redirects with debug off. |
 
 ## Where to look
@@ -21,6 +21,9 @@ Updated 2 December 2026. Start here when resuming work.
 | Sign-in and route wiring | [LoginPage.jsx](../frontend/src/pages/Login/LoginPage.jsx), [AppRoutes.jsx](../frontend/src/routes/AppRoutes.jsx) |
 | Shared sidebar and dashboard | [Sidebar.jsx](../frontend/src/components/layout/Sidebar.jsx), [AdminWorkspace.jsx](../frontend/src/pages/Portal/AdminWorkspace.jsx), [dashboard.css](../frontend/src/pages/Portal/dashboard.css) |
 | Individual and family screens | [PortalApp.jsx](../frontend/src/pages/Portal/PortalApp.jsx), [ClientWorkspace.jsx](../frontend/src/pages/Portal/ClientWorkspace.jsx) |
+| Account-scoped CAS upload | [HoldingsWorkspace.jsx](../frontend/src/pages/Portal/HoldingsWorkspace.jsx), [RecordForms.jsx](../frontend/src/pages/Portal/RecordForms.jsx) |
+| CAS review listing | The holdings table always shows its columns and displays an empty-state message when needed. Imported rows and document history follow the selected account or family member. [Standalone HTML template](cas-holdings-template.html) |
+| Holdings NAV lookup | **Statement NAV** comes from the CAS valuation, including the closing NAV in a portfolio summary table matched by exact ISIN and closing units. If any are missing, select the same owner, choose **Upload CAS for Statement NAV**, and confirm the extracted values from the original PDF. This updates existing holdings and preserves their document history. **Refresh Latest NAV** checks AMFI by exact ISIN. The table shows the AMFI publication date and compares the two NAVs when both are available. |
 | Portal permissions, models, and tests | [backend/portals](../backend/portals), including the API routes under `/api/portal/` and migrations that seed both Masters lists |
 | Requirements and design decisions | [Three-portal specification and design prompt](three-portal-enhancement.md) |
 
@@ -36,4 +39,4 @@ The last backend run passed 458 Django tests on an isolated SQLite database. Aft
 
 ## Open decisions
 
-Live NAV sourcing for portal holdings, OCR for scanned PDFs, provider verification, and any future link between existing advisor plans and portal accounts remain open. Portfolio values display **Pending** when the required NAV is missing. Original PDF files and opening passwords are handled in the browser during extraction.
+Provider verification and any future link between existing advisor plans and portal accounts remain open. OCR is available for CAS holdings and uses English recognition data. Portfolio values display **Pending** when a matching NAV is unavailable. Original PDF files and opening passwords are handled in the browser during extraction.

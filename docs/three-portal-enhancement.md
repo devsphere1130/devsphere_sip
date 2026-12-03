@@ -22,7 +22,7 @@ Use the application's sign-in at `/login`. Administrator opens the **Dashboard**
 
 ## Administrator
 
-Dashboard appears first. The sidebar groups the remaining entries by task. Life, Health, and General appear inside Insurance Policies.
+Dashboard appears first. The sidebar groups the remaining entries by task. Life, Health, and General appear inside Insurance Policies. Find Uploaded Documents through **Dashboard → Recent uploads → All documents**.
 
 | Sidebar item | Screens and actions |
 | --- | --- |
@@ -62,9 +62,11 @@ An individual signs in to a personal account. The sidebar uses the following ord
 
 ### Mutual funds and CAS PDF review
 
-Upload a text-based CDSL or NSDL CAS PDF with scheme-level transaction pages and closing units. The template uses a 10 MB file limit, an optional PDF opening password, file preview, extracted holdings review, and explicit **Confirm & Import** or cancellation. Use the password only to open the file. Empty, unsupported, or scanned files need a clear outcome. The prototype has no OCR. Confirmed holdings carry their owner, scheme, ISIN or scheme code, closing units, source document, and statement NAV when present. Detect duplicates within the account and member scope so a retry cannot add the same rows twice. Mutual Fund Holdings uses CAS import as its entry path. The separate Investment Management screen also allows a manual mutual fund investment entry.
+The administrator’s Mutual Fund Holdings page groups the account picker into Individual accounts and Family accounts, shows the selected account type, and lets administrators filter a family’s holdings and CAS history by member. Uploads for a family require the statement owner. After confirmation the page selects that member and refreshes both lists. A password-protected PDF opens a password prompt in the browser, with an option to enter the password before the first extraction attempt.
 
-Use the template columns for scheme/ISIN, closing units, statement NAV, latest NAV, NAV change, statement value, latest estimated value, value change, NAV date, and source. Statement and latest values use the same closing units multiplied by their respective NAVs. NAV change is `(latest NAV − statement NAV) ÷ statement NAV × 100`. Show missing NAV or comparisons as **Pending**, and identify the amount already priced in partial totals. Keep source and date visible. Transaction NAV is distinct from statement-date valuation NAV. The HTML has no live NAV feed for these holdings.
+Upload a CDSL or NSDL CAS PDF with scheme-level transaction pages and closing units. The template uses a 10 MB file limit, an optional PDF opening password, file preview, extracted holdings review, and explicit **Confirm & Import** or cancellation. The password opens the file in the browser. The app scans image-only CAS pages locally using English OCR, and the review table lets users correct scheme names, ISINs, closing units, and statement NAV. **Rescan PDF** retries with the page images before confirmation and prompts again for the opening password on a locked CAS. Confirmed holdings carry their owner, scheme, ISIN or scheme code, closing units, source document, and statement NAV when present. Detect duplicates within the account and member scope so a retry cannot add the same rows twice. Mutual Fund Holdings uses CAS import as its entry path. The separate Investment Management screen also allows a manual mutual fund investment entry.
+
+Use the template columns for scheme/ISIN, closing units, statement NAV, latest NAV, NAV change, statement value, latest estimated value, value change, NAV date, and source. Statement and latest values use the same closing units multiplied by their respective NAVs. NAV change is `(latest NAV − statement NAV) ÷ statement NAV × 100`. Show missing NAV or comparisons as **Pending**, and identify the amount already priced in partial totals. Keep source and date visible. The app extracts explicitly labeled statement valuation NAV from the PDF and looks up the latest NAV by exact ISIN from AMFI.
 
 ### Insurance and coverage
 
@@ -109,7 +111,7 @@ Treat **Allow PDF Uploads** as an independent permission in addition to the targ
 | Portal identity | The HTML accepts demo usernames, while the project authenticates by email. Keep advisor email login intact and decide whether portal usernames are required as separate login aliases. |
 | Advisor relationship | Django superusers reach Administration and the existing advisor tools with one sign-in. Client Reports continues to show plans owned by the signed-in account. Portal logins and advisor plan records use independent records. |
 | Original PDFs and verification | The prototype stores source metadata and extracted records. Decide whether to retain original PDFs and define retention and document access if retained. Verify who can mark an investment or policy as verified. |
-| NAV source | The template uses fictional NAVs and a pending state for missing valuations. Confirm whether the enhancement should resolve latest and historical NAVs, and which permitted source and scheme match are acceptable. |
+| NAV source | The CAS PDF provides the statement valuation NAV where printed. AMFI provides the latest published NAV and date for the exact ISIN. A missing statement valuation leaves the comparison pending. |
 | Dashboard permissions and family coverage | The demo always renders the dashboard and stores coverage inputs at the account level. Enforce the configured overview permission and use the first authorized destination when it is disabled. Scope coverage inputs to the selected member so household values do not appear as member inputs. |
 | Master export/import parity | The HTML exports both arrays and a version, and checks the backup type and array structures on import. Validate supported versions explicitly and preserve stable IDs when building the backend import. |
 
@@ -130,7 +132,7 @@ Treat **Allow PDF Uploads** as an independent permission in addition to the targ
 3. Select **Administrator** and use the email and password of an existing Django superuser. If the database has no superuser, create one with `python manage.py createsuperuser`. Use **Dashboard** to create accounts and **Accounts** to manage clients, families, and module permissions.
 4. Use the new account’s email or username with the **Individual Client** or **Family Portal** selector.
 
-The implementation keeps original PDFs and their opening passwords in the browser during extraction. The database receives reviewed rows and document metadata. Live NAV sourcing, OCR, and provider verification were outside the prototype behavior and remain open. Tests use fictional records and a temporary database.
+The implementation keeps original PDFs and their opening passwords in the browser during extraction. The database receives reviewed rows and document metadata. Provider verification remains open. Tests use fictional records and a temporary database.
 
 ## Dashboard and sidebar design prompt
 

@@ -130,7 +130,25 @@
 .portal-policy-nav a:hover { color: var(--p-navy); }
 .portal-policy-nav a[aria-current=page] { border-color: var(--p-gold); color: var(--p-navy); }
 .portal-drop { border: 1px dashed #9eacc1; background: var(--p-bg); padding: 13px; border-radius: 9px; }
+.portal-upload-owner { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 12px; background: var(--p-bg); border-radius: 9px; }
+.portal-upload-owner > div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .portal-pdf-preview { max-width: 100%; max-height: 460px; object-fit: contain; }
+.portal-dialog--wide { width: min(1420px, calc(100% - 22px)); }
+.portal-holding-table { min-width: 0; }
+.portal-holding-table td { white-space: nowrap; }
+.portal-holding-table td:has(strong + small) { min-width: 240px; white-space: normal; }
+.portal-holding-table th { text-transform: uppercase; }
+.portal-holding-table td.portal-table-empty {
+  white-space: normal; padding: 20px 12px; text-align: center; color: var(--p-muted);
+}
+.portal-holding-table .portal-table-wrap:focus-visible { outline: 2px solid #816023; outline-offset: 2px; }
+.portal-holding-gain { color: var(--p-green); }
+.portal-holding-loss { color: var(--p-red); }
+.portal-holding-table input {
+  width: 115px; min-height: 36px; padding: 7px; color: var(--p-ink); border: 1px solid var(--p-line); border-radius: 6px;
+}
+.portal-ocr-scheme { display: grid; gap: 5px; }
+.portal-ocr-scheme input:first-child { width: 250px; }
 
 @media (max-width: 900px) {
   .portal-shell { grid-template-columns: minmax(0, 1fr); }

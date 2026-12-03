@@ -1,0 +1,26 @@
+import { createWorker, OEM, PSM } from 'tesseract.js';
+import workerPath from 'tesseract.js/dist/worker.min.js?url';
+import corePath from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url';
+import englishModel from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url';
+
+export async function createCasScanner() {
+  const langPath = new URL('.', new URL(englishModel, window.location.href)).href;
+  let rejectInitialization;
+  const initializationError = new Promise((_, reject) => { rejectInitialization = reject; });
+  const worker = await Promise.race([initializationError, createWorker('eng', OEM.LSTM_ONLY, {
+    workerPath, corePath, langPath, workerBlobURL: false, cacheMethod: 'none', errorHandler: rejectInitialization,
+  })]);
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
+  } catch (error) {
+    await worker.terminate();
+    throw error;
+  }
+  return {
+    async read(canvas) {
+      const { data: result } = await worker.recognize(canvas);
+      return result.text;
+    },
+    close: () => worker.terminate(),
+  };
+}

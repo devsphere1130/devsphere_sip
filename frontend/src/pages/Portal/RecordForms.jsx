@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { portalRequest } from './api.js';
-import { Badge, ErrorText, Field, Modal, Select, Table } from './components.jsx';
+import { AccountTypeBadge, Badge, ErrorText, Field, Modal, Select, Table } from './components.jsx';
+import { HoldingTable } from './Portfolio.jsx';
 import { FREQUENCIES, GOAL_STATUSES, POLICY_TYPES, fieldValue, memberName, money, options } from './data.js';
 
 const investmentFields = [
@@ -21,11 +22,6 @@ const policyFields = [
 const goalFields = [
   ['name', 'Goal Name', 'text', true], ['target', 'Target Amount (₹)', 'number', true],
   ['target_date', 'Target Date', 'date'], ['status', 'Status', GOAL_STATUSES, true],
-];
-
-const holdingFields = [
-  ['name', 'Scheme name', 'text', true], ['isin', 'ISIN'], ['units', 'Closing units', 'number', true],
-  ['statement_nav', 'Statement NAV (₹)', 'number'],
 ];
 
 const investmentExtras = {
@@ -87,7 +83,7 @@ function useCurrentCategories(initial, needed) {
 
 export function OwnerSelect({ account, member, onChange, disabled = false }) {
   if (account.role !== 'family') return null;
-  return <Select name="member" label="Family member" value={member || ''} onChange={(event) => onChange(Number(event.target.value) || null)}
+  return <Select name="member" label="Family member" aria-label="Family member" value={member || ''} onChange={(event) => onChange(Number(event.target.value) || null)}
     disabled={disabled} required choices={[[ '', 'Select family member' ], ...account.members.map((item) => [item.id, item.name + ' · ' + item.relationship])]} />;
 }
 
@@ -169,31 +165,52 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   const [category, setCategory] = useState('');
   const [file, setFile] = useState(null);
   const [password, setPassword] = useState('');
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [scanRequested, setScanRequested] = useState(false);
+  const passwordInput = useRef(null);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const master = useCurrentCategories(initialCategories, kind === 'investment');
+  const [progress, setProgress] = useState('');
   const categories = master.categories;
   const activeName = categories.find((item) => item.id === Number(category))?.name;
-  const fields = kind === 'policy' ? [['policy_type', 'Policy type', POLICY_TYPES, true], ...policyFields]
-    : kind === 'holding' ? holdingFields : investmentFields;
+  const holding = kind === 'holding';
+  const fields = kind === 'policy' ? [['policy_type', 'Policy type', POLICY_TYPES, true], ...policyFields] : investmentFields;
   const canExtract = Boolean(file && (kind !== 'investment' || (category && !master.loading && !master.error))
     && (account.role !== 'family' || member));
 
-  async function extract() {
+  useEffect(() => {
+    if (passwordOpen && !busy && !draft) passwordInput.current?.focus();
+  }, [passwordOpen, busy, draft]);
+
+  async function extract(event, forceScan = false) {
+    event.preventDefault();
+    if (!canExtract || busy) return;
     setBusy(true);
+    setScanRequested(forceScan);
+    setProgress('');
     setError('');
     setDraft(null);
     try {
       const { extractPortalPdf } = await import('./pdf.js');
-      const result = await extractPortalPdf(file, password, kind, activeName);
+      const result = await extractPortalPdf(file, password, kind, activeName, {
+        forceScan, onScan: (page, total) => setProgress('Scanning page ' + page + ' of ' + total + '…'),
+      });
       setDraft(result);
-      if (!result.rows.length) setError('No reliable records were found. Try a text-based statement or enter the record manually where available.');
+      setPasswordOpen(false);
+      if (result.emptyReason) setError(result.emptyReason);
     } catch (failure) {
-      setError(failure.message);
+      if (failure.name === 'PasswordException') {
+        setPasswordOpen(true);
+        setError(password ? 'That password did not open the PDF. Try again.' : 'This PDF is password-protected. Enter its opening password.');
+      } else {
+        setError(failure.message);
+      }
     } finally {
       setBusy(false);
       setPassword('');
+      setProgress('');
     }
   }
 
@@ -202,12 +219,16 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     setBusy(true);
     setError('');
     const form = new FormData(event.currentTarget);
-    const rows = draft.rows.map((initial, index) => ({ ...initial, ...readFields(form, fields, index + ':') }));
+    const rows = holding ? draft.rows.map((row) => ({
+      ...row, name: row.name.trim(), isin: row.isin.trim().toUpperCase(), units: Number(row.units),
+      statement_nav: row.statement_nav === '' || row.statement_nav == null ? null : Number(row.statement_nav),
+    }))
+      : draft.rows.map((initial, index) => ({ ...initial, ...readFields(form, fields, index + ':') }));
     try {
-      await portalRequest(prefix + 'imports/' + kind + '/', { method: 'POST', data: {
+      const result = await portalRequest(prefix + 'imports/' + kind + '/', { method: 'POST', data: {
         rows, name: file.name, fingerprint: draft.fingerprint, member, category: Number(category) || null,
       } });
-      onSaved();
+      onSaved({ ...result, member, name: file.name });
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -219,14 +240,36 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     setFile(next);
     setDraft(null);
     setError('');
+    setPassword('');
+    setPasswordOpen(false);
+    setScanRequested(false);
   }
 
-  return <Modal title={'Upload ' + kindNames[kind] + ' PDF'} onClose={busy ? undefined : onClose}>
-    <div className="portal-form">
-      <OwnerSelect account={account} member={member} onChange={(value) => { setMember(value); setDraft(null); }} disabled={busy} />
+  function editScannedField(index, key, value) {
+    setDraft((previous) => ({
+      ...previous,
+      rows: previous.rows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: value } : row),
+    }));
+  }
+
+  return <Modal title={'Upload ' + kindNames[kind] + ' PDF'} onClose={busy ? undefined : onClose} wide={holding && draft?.rows.length > 0}>
+    <form className="portal-form" onSubmit={(event) => extract(event, scanRequested)}>
+      <div className="portal-upload-owner">
+        <div><small>Statement owner</small><strong>{account.name}</strong>
+          {member && <span>{memberName(account, member)}</span>}</div>
+        <AccountTypeBadge role={account.role} />
+      </div>
+      <OwnerSelect account={account} member={member} onChange={(value) => {
+        setMember(value);
+        setDraft(null);
+        setError('');
+        setScanRequested(false);
+      }} disabled={busy} />
+      {account.role === 'family' && !member && <small>Select the family member whose name is on the document.</small>}
       {kind === 'investment' && <Select label="Investment category" choices={categoryChoices(categories, kind)}
         value={category} onChange={(event) => { setCategory(event.target.value); setDraft(null); }} disabled={busy || master.loading || Boolean(master.error)} />}
       {kind === 'investment' && !master.loading && !master.error && !categories.some((item) => item.kind === kind) && <p>No active categories available.</p>}
+      {kind === 'holding' && <p>Choose the account holder’s Consolidated Account Statement (CAS) with scheme names and closing unit balances. Image-only pages are scanned in your browser.</p>}
       <div className="portal-drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
         event.preventDefault();
         if (!busy) chooseFile(event.dataTransfer.files[0]);
@@ -235,20 +278,33 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
           onChange={(event) => chooseFile(event.target.files[0])} />
         {file && <small>{file.name}</small>}
       </div>
-      <Field label="Opening password (optional)" type="password" autoComplete="off" value={password}
-        onChange={(event) => setPassword(event.target.value)} disabled={busy} />
-      <div className="portal-actions"><button className="portal-primary" disabled={!canExtract || busy} onClick={extract}>
-        {busy && !draft ? 'Extracting PDF…' : 'Extract PDF'}</button></div>
+      {passwordOpen ? <Field label="PDF opening password">
+        <input ref={passwordInput} type="password" autoComplete="off" value={password}
+          onChange={(event) => setPassword(event.target.value)} disabled={busy} />
+      </Field> : <div><button type="button" onClick={() => setPasswordOpen(true)} disabled={busy}>Add PDF password</button></div>}
+      {passwordOpen && <small>The password opens the PDF in your browser.</small>}
+      <div className="portal-actions">
+        {draft?.canRescan ? <button type="button" disabled={!canExtract || busy} onClick={(event) => extract(event, true)}>Rescan PDF</button>
+          : <button className="portal-primary" disabled={!canExtract || busy}>
+            {busy && !draft ? scanRequested ? 'Rescanning PDF…' : 'Extracting PDF…'
+              : passwordOpen && !draft ? scanRequested ? 'Unlock & Rescan PDF' : 'Open & Extract PDF' : 'Extract PDF'}
+          </button>}
+      </div>
+      {progress && <p role="status">{progress}</p>}
       {draft && <details><summary>PDF preview · {draft.pages} pages ({draft.limit} processed)</summary>
         <img className="portal-pdf-preview" src={draft.preview} alt="First page of the selected PDF" /></details>}
       <ErrorText message={error || master.error} />
-    </div>
+    </form>
     {draft?.rows.length > 0 && <form className="portal-form" onSubmit={confirm}>
       <Badge tone="gold">Document-extracted · Unverified</Badge>
-      {draft.rows.map((values, index) => <fieldset key={index}><legend>{index + 1}. {values.name || 'Review record'}</legend>
-        {kind === 'holding' ? <><p>Closing units {values.units} · Statement NAV {money(values.statement_nav)}</p>
-          <div hidden><DataFields fields={fields} values={values} prefix={index + ':'} /></div></>
-          : <DataFields fields={fields} values={values} prefix={index + ':'} />}
+      {holding ? <>
+        <h3>Review extracted holdings</h3>
+        {draft.scannedPages > 0 && <p>Check the scanned scheme names, ISINs, units, and NAV against the PDF. You can correct the fields in the table.</p>}
+        <HoldingTable rows={draft.rows.map((data, index) => ({ id: index, data, member, document_name: file.name }))}
+          account={account} disabled={busy} onFieldChange={draft.scannedPages > 0 ? editScannedField : undefined} />
+        <p>Statement value uses the closing units and statement NAV. Latest values and changes show Pending when the latest NAV is unavailable.</p>
+      </> : draft.rows.map((values, index) => <fieldset key={index}><legend>{index + 1}. {values.name || 'Review record'}</legend>
+        <DataFields fields={fields} values={values} prefix={index + ':'} />
       </fieldset>)}
       <div className="portal-actions"><button className="portal-primary" disabled={busy}>
         {busy ? 'Importing…' : 'Confirm & Import ' + draft.rows.length + ' Record(s)'}</button>

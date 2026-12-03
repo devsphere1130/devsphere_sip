@@ -1,11 +1,12 @@
 import hashlib
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from .models import Category, PortalAccount
+from .models import Category, PortalAccount, Record
 
 
 @override_settings(SECRET_KEY='portal-test-signing-key-long-enough-for-hs256')
@@ -116,6 +117,65 @@ class PortalTests(APITestCase):
         self.assertEqual(rows['records'][0]['data']['statement_nav'], 15.5)
         self.assertIsNone(rows['records'][0]['data'].get('latest_nav'))
         self.assertEqual(self.post('records/holding/', {**payload, 'member': self.first.id}).status_code, 403)
+
+    def test_reimport_fills_missing_statement_nav_for_the_same_document_and_member(self):
+        self.request_as(self.login('family', self.family.email))
+        payload = {
+            'member': self.first.id, 'name': 'Statement.pdf', 'fingerprint': hashlib.sha256(b'statement').hexdigest(),
+            'rows': [
+                {'name': 'Example Fund', 'isin': 'INF000000001', 'units': 12.5},
+                {'name': 'Another Fund', 'isin': 'INF000000002', 'units': 25, 'statement_nav': 20},
+            ],
+        }
+        original = self.post('imports/holding/', payload)
+        self.assertEqual(original.status_code, 201)
+        self.assertEqual(self.post('imports/holding/', {**payload, 'member': self.second.id}).status_code, 201)
+        quotes = [
+            {**payload['rows'][0], 'statement_nav': 110.21},
+            {**payload['rows'][1], 'statement_nav': 21},
+        ]
+        wrong_units = [{**quotes[0], 'units': 15}, quotes[1]]
+        self.assertEqual(self.post('imports/holding/', {**payload, 'rows': wrong_units}).status_code, 400)
+        refreshed = self.post('imports/holding/', {**payload, 'rows': quotes})
+        self.assertEqual(refreshed.status_code, 200, refreshed.data)
+        self.assertEqual(refreshed.data, {'id': original.data['id'], 'count': 1, 'updated': True})
+        self.assertEqual(self.post('imports/holding/', {**payload, 'rows': quotes}).status_code, 400)
+        for member, expected in ((self.first, 110.21), (self.second, None)):
+            workspace = self.get(f'workspace/?module=mutual&member={member.id}').data
+            navs = {row['data']['isin']: row['data'].get('statement_nav') for row in workspace['records']}
+            self.assertEqual(navs, {'INF000000001': expected, 'INF000000002': 20})
+            self.assertEqual(len(workspace['documents']), 1)
+
+    @patch('portals.valuations.fetch_amfi_latest')
+    def test_latest_nav_matches_exact_isin_without_replacing_cas_nav(self, latest):
+        self.request_as(self.login('family', self.family.email))
+        result = self.post('imports/holding/', {
+            'member': self.first.id, 'name': 'Legacy CAS.pdf', 'fingerprint': hashlib.sha256(b'legacy').hexdigest(),
+            'rows': [
+                {'name': 'Example Regular Growth', 'isin': 'INF000000001', 'units': 20},
+                {'name': 'Example Direct Growth', 'isin': 'INF000000099', 'units': 3},
+                {'name': 'Example Equity Growth', 'isin': 'INF000000002', 'units': 4, 'statement_nav': 73.25},
+            ],
+        })
+        self.assertEqual(result.status_code, 201, result.data)
+        holding = Record.objects.get(account=self.family, data__isin='INF000000001')
+        quoted = Record.objects.get(account=self.family, data__isin='INF000000002')
+        latest.return_value = [
+            {'scheme_code': '901', 'isin': 'INF000000001', 'nav': 110, 'date': '20-Nov-2026'},
+            {'scheme_code': '902', 'isin': 'INF000000002', 'nav': 74.12, 'date': '20-Nov-2026'},
+        ]
+        self.assertEqual(self.post('holding-valuations/', {'member': self.second.id}).data['valuations'], {})
+        valuations = self.post('holding-valuations/', {'member': self.first.id}).data['valuations']
+        self.assertEqual(set(valuations), {holding.id, quoted.id})
+        self.assertNotIn('statement_nav', valuations[holding.id])
+        self.assertNotIn('statement_nav', valuations[quoted.id])
+        self.assertEqual(valuations[holding.id]['latest_nav'], 110)
+        self.assertEqual(valuations[quoted.id]['latest_nav'], 74.12)
+        holding.refresh_from_db()
+        self.assertIsNone(holding.data.get('statement_nav'))
+        quoted.refresh_from_db()
+        self.assertEqual(quoted.data['statement_nav'], 73.25)
+        self.assertEqual(self.post(f'accounts/{self.individual.id}/holding-valuations/', {}).status_code, 403)
 
     def test_goal_cannot_reuse_investment_or_cross_family_members(self):
         self.request_as(self.login('family', self.family.email))

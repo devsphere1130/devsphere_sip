@@ -3,6 +3,7 @@ from django.urls import path
 from .authentication import PortalLogin, PortalRefresh
 from .masters import CategoryBackup, CategoryView
 from .views import AccountDetail, AccountList, GoalAssignmentView, ImportView, MemberView, RecordView, SessionView, WorkspaceView
+from .valuations import HoldingValuations
 
 
 urlpatterns = [
@@ -14,6 +15,8 @@ urlpatterns = [
     path('accounts/<int:account_id>/members/', MemberView.as_view()),
     path('accounts/<int:account_id>/members/<int:member_id>/', MemberView.as_view()),
     path('workspace/', WorkspaceView.as_view()),
+    path('holding-valuations/', HoldingValuations.as_view()),
+    path('accounts/<int:account_id>/holding-valuations/', HoldingValuations.as_view()),
     path('accounts/<int:account_id>/workspace/', WorkspaceView.as_view()),
     path('categories/', CategoryView.as_view()),
     path('categories/backup/', CategoryBackup.as_view()),
