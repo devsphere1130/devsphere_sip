@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileText, Plus, TrendingUp, UserCheck, Users } from 'lucide-react';
-import { AccountTypeBadge, Badge, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
+import { AccountTypeBadge, Badge, ErrorText, Field, PasswordInput, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
 import { ADMIN_PATH, ALL_PERMISSIONS, MODULES, MODULE_PAGES, RELATIONSHIPS, moduleCount, add, annualPremium, dateLabel, known, latestValue, memberName, money, options, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
 import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage } from './Portfolio.jsx';
@@ -87,8 +87,9 @@ function AccountEditor({ account, role, onClose, onSaved }) {
         <Field label={family ? 'Family name' : 'Full name'} name="name" defaultValue={account?.name || ''} maxLength={160} required />
         <Field label="Email" type="email" name="email" defaultValue={account?.email || ''} required />
         <Field label="Username" name="username" defaultValue={account?.username || ''} maxLength={80} required />
-        <Field label={account ? 'New password (optional)' : 'Initial password'} name="password" type="password"
-          autoComplete="new-password" minLength={8} maxLength={128} required={!account} />
+        <Field label={account ? 'New password (optional)' : 'Initial password'}>
+          <PasswordInput name="password" autoComplete="new-password" minLength={8} maxLength={128} required={!account} />
+        </Field>
       </div>
       <Permissions values={permissions} onChange={setPermissions} />
       {!account && family && <>

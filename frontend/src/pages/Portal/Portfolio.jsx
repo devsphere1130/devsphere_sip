@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
-import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, known, latestValue, localDateKey, memberName, money, policyGroup, recordsOf, statementValue } from './data.js';
+import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, known, latestValue, localDateKey, memberName, nextPremiumDue, PREMIUM_DUE_NOTE, money, policyGroup, recordsOf, statementValue } from './data.js';
 import { portalRequest } from './api.js';
 import { PolicyOverview } from './PolicyOverview.jsx';
 
@@ -187,6 +187,13 @@ export function Overview({ account, rows, documents, go, onUpload, report = fals
   </>;
 }
 
+// Next payment date; a worked-out date is labelled so it is not mistaken for one printed on the policy.
+function PremiumDue({ data }) {
+  const { date, kind } = nextPremiumDue(data);
+  if (!date) return '—';
+  return <>{dateLabel(date)}{PREMIUM_DUE_NOTE[kind] && <small>{PREMIUM_DUE_NOTE[kind]}</small>}</>;
+}
+
 export function Details({ entries }) {
   return <dl className="portal-details">{entries.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || '—'}</dd></div>)}</dl>;
 }
@@ -209,7 +216,7 @@ function PolicyDetails({ row, client, onClose }) {
       <Details entries={[
         ['Cover / IDV', money(data.cover)], ['Premium / Payment', money(data.premium)],
         ['Frequency', data.frequency], ['Annualised Premium', displayAnnualPremium(row)],
-        ['Next Premium Due', dateLabel(data.renewal)],
+        ['Next Premium Due', <PremiumDue data={data} />],
       ]} />
       {additional.length > 0 && <><h3>Policy-specific Details</h3><Details entries={additional} /></>}
       <h3>Source and Verification</h3>
@@ -275,7 +282,7 @@ function PolicyListing({ rows, clientFor, actionsFor }) {
     ['Premium / Payment', ({ data }) => money(data.premium)],
     ['Frequency', ({ data }) => data.frequency],
     ['Annualised Premium', displayAnnualPremium],
-    ['Next Premium Due', ({ data }) => dateLabel(data.renewal)],
+    ['Next Premium Due', ({ data }) => <PremiumDue data={data} />],
     ['Maturity / Expiry', ({ data }) => dateLabel(data.maturity_date)],
     ['Verification', () => <Badge tone="gold">Unverified</Badge>],
   ];
@@ -317,14 +324,14 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
   const matchingRows = groupRows.filter((row) => {
     const { data } = row;
     if (filters.category && policyGroup(row) !== filters.category) return false;
-    if (filters.due === 'soon' && !isDueSoon(data.renewal)) return false;
+    if (filters.due === 'soon' && !isDueSoon(nextPremiumDue(data, localDate).date)) return false;
     if (filters.due === 'past' && !(data.renewal && data.renewal < localDate)) return false;
-    if (filters.due === 'missing' && data.renewal) return false;
+    if (filters.due === 'missing' && nextPremiumDue(data, localDate).date) return false;
     return !query || [data.name, data.insurer, data.number, data.plan_type, data.policy_type, clientName(row)]
       .some((value) => value?.toLowerCase().includes(query));
   });
   const selected = filters.type ? matchingRows.filter(({ data }) => data.policy_type === filters.type) : matchingRows;
-  const nextRenewal = group && selected.map((row) => row.data.renewal).filter((date) => date && date >= localDate).sort()[0];
+  const nextRenewal = group && selected.map((row) => nextPremiumDue(row.data, localDate).date).filter((date) => date && date >= localDate).sort()[0];
   const nextMaturity = group && selected.map((row) => row.data.maturity_date).filter((date) => date && date >= localDate).sort()[0];
   const single = group && add(selected.filter((row) => row.data.frequency === 'Single'), (row) => row.data.premium);
   const typeCounts = new Map();
@@ -391,7 +398,7 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
       </div>
       <Panel title="Policy Quick Facts"><Details entries={[[ 'Nearest maturity', dateLabel(nextMaturity) ],
         ['Single premiums', money(single)], ['Categories represented', new Set(selected.map((row) => row.data.policy_type)).size]]} /></Panel>
-    </> : <PolicyOverview rows={selected} dueSoonCount={selected.filter(({ data }) => isDueSoon(data.renewal)).length}
+    </> : <PolicyOverview rows={selected} dueSoonCount={selected.filter(({ data }) => isDueSoon(nextPremiumDue(data, localDate).date)).length}
       activeGroup={filters.category || (filters.type ? policyGroup({ data: { policy_type: filters.type } }) : null)}>
       {filtersPanel}
     </PolicyOverview>}

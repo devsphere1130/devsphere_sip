@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { portalRequest } from './api.js';
-import { AccountTypeBadge, Badge, ErrorText, Field, Modal, Select, Table } from './components.jsx';
+import { AccountTypeBadge, Badge, ErrorText, Field, Modal, PasswordInput, Select, Table } from './components.jsx';
 import { Details, HoldingTable } from './Portfolio.jsx';
 import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup } from './data.js';
 
@@ -332,7 +332,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
         {file && <small>{file.name}</small>}
       </div>
       {passwordOpen ? <Field label="PDF opening password">
-        <input ref={passwordInput} type="password" autoComplete="off" value={password}
+        <PasswordInput ref={passwordInput} autoComplete="off" value={password}
           onChange={(event) => setPassword(event.target.value)} disabled={busy} />
       </Field> : <div><button type="button" onClick={() => setPasswordOpen(true)} disabled={busy}>Add PDF password</button></div>}
       {passwordOpen && <small>The password opens the PDF in your browser.</small>}
