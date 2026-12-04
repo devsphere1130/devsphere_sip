@@ -17,13 +17,14 @@ class PortalTests(APITestCase):
         cls.admin = get_user_model().objects.create_superuser('administrator@example.test', cls.password)
         cls.family = PortalAccount.objects.create(
             role='family', name='Example Family', email='family@example.test', username='example-family',
-            password=make_password(cls.password), permissions=['dashboard', 'mutual', 'insurance', 'upload', 'reports', 'investment'],
+            password=make_password(cls.password), permissions=['dashboard', 'mutual', 'insurance', 'upload', 'reports', 'investment',
+                         'investment_dashboard', 'investment_management', 'investment_goals'],
         )
         cls.first = cls.family.members.create(name='First Member', relationship='Head')
         cls.second = cls.family.members.create(name='Second Member', relationship='Spouse')
         cls.individual = PortalAccount.objects.create(
             role='client', name='Example Client', email='client@example.test', username='example-client',
-            password=make_password(cls.password), permissions=['dashboard', 'investment'],
+            password=make_password(cls.password), permissions=['dashboard', 'investment', 'investment_dashboard', 'investment_management', 'investment_goals'],
         )
         cls.investment_category = Category.objects.get(kind='investment', name='Fixed Deposit (FD)')
         cls.goal_category = Category.objects.get(kind='goal', name='Retirement')
@@ -99,6 +100,49 @@ class PortalTests(APITestCase):
             self.request_as(response.data)
             self.assertEqual(self.get('session/').status_code, expected)
             self.assertEqual(self.get('accounts/').status_code, expected)
+
+    def test_admin_can_add_an_investment_for_an_individual_client(self):
+        path = f'accounts/{self.individual.id}/records/investment/'
+        payload = {'category': self.investment_category.id, 'data': {'name': 'Manual deposit', 'invested': 50000}}
+        self.request_as(self.login('admin', self.admin.email))
+        self.assertEqual(self.patch_account(self.individual, {'permissions': ['dashboard']}).status_code, 200)
+
+        created = self.post(path, payload)
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data['account'], self.individual.id)
+        self.assertIsNone(created.data['member'])
+        self.assertEqual(created.data['data']['invested'], 50000)
+
+        self.request_as(self.login('client', self.individual.email))
+        self.assertEqual(self.post(path, payload).status_code, 403)
+        self.assertEqual(self.post('records/investment/', payload).status_code, 403)
+        self.assertEqual(self.get('workspace/?module=investment').status_code, 403)
+
+    def test_admin_can_import_an_investment_statement_for_a_family_member(self):
+        path = f'accounts/{self.family.id}/imports/investment/'
+        payload = {
+            'category': self.investment_category.id, 'name': 'Deposit statement.pdf',
+            'fingerprint': hashlib.sha256(b'deposit statement').hexdigest(),
+            'rows': [{'name': 'Imported deposit', 'value': 12000}],
+        }
+        self.request_as(self.login('admin', self.admin.email))
+        self.assertEqual(self.patch_account(self.family, {'permissions': ['investment']}).status_code, 200)
+        self.assertEqual(self.post(path, payload).status_code, 400)
+
+        owned_payload = {**payload, 'member': self.first.id}
+        imported = self.post(path, owned_payload)
+        self.assertEqual(imported.status_code, 201, imported.data)
+        self.assertEqual(self.post(path, owned_payload).status_code, 400)
+
+        self.request_as(self.login('family', self.family.email))
+        self.assertEqual(self.post(path, owned_payload).status_code, 403)
+        self.assertEqual(self.post('imports/investment/', owned_payload).status_code, 403)
+        workspace = self.get(f'workspace/?module=investment&member={self.first.id}').data
+        self.assertEqual([row['document'] for row in workspace['records']], [imported.data['id']])
+        self.assertEqual([row['member_id'] for row in workspace['documents']], [self.first.id])
+        other_scope = self.get(f'workspace/?module=investment&member={self.second.id}').data
+        self.assertEqual(other_scope['records'], [])
+        self.assertEqual(other_scope['documents'], [])
 
     def test_cas_requires_member_scopes_rows_and_rejects_duplicates(self):
         self.request_as(self.login('family', self.family.email))
@@ -198,6 +242,48 @@ class PortalTests(APITestCase):
         url = f'/api/portal/records/goal/{result.data["id"]}/investments/{investment_id}/'
         self.assertEqual(self.client.delete(url).status_code, 204)
         self.assertEqual(self.post('records/goal/', goal).status_code, 201)
+
+    def test_admin_manages_goals_for_a_client_account(self):
+        self.request_as(self.login('admin', self.admin.email))
+        investment = self.post(f'accounts/{self.family.id}/records/investment/', {
+            'member': self.first.id, 'category': self.investment_category.id, 'data': {'name': 'Admin deposit', 'value': 700},
+        })
+        self.assertEqual(investment.status_code, 201, investment.data)
+        path = f'accounts/{self.family.id}/records/goal/'
+        goal = {
+            'member': self.first.id, 'category': self.goal_category.id, 'investments': [investment.data['id']],
+            'data': {'name': 'Admin goal', 'target': 5000, 'status': 'In Progress'},
+        }
+        self.assertEqual(self.post('records/goal/', goal).status_code, 404)
+        created = self.post(path, goal)
+        self.assertEqual(created.status_code, 201, created.data)
+        edited = self.post(path + f'{created.data["id"]}/', {**goal, 'data': {**goal['data'], 'target': 6000}})
+        self.assertEqual(edited.status_code, 200, edited.data)
+        unassign = f'/api/portal/accounts/{self.family.id}/records/goal/{created.data["id"]}/investments/{investment.data["id"]}/'
+        self.assertEqual(self.client.delete(unassign).status_code, 204)
+        self.assertEqual(self.client.delete(f'/api/portal/{path}{created.data["id"]}/').status_code, 204)
+
+        self.request_as(self.login('family', self.family.email))
+        self.assertEqual(self.post(path, goal).status_code, 403)
+
+    def test_investment_pages_are_enabled_per_account(self):
+        self.request_as(self.login('admin', self.admin.email))
+        self.assertEqual(self.patch_account(self.individual, {'permissions': ['investment', 'investment_dashboard']}).status_code, 200)
+        self.assertEqual(self.patch_account(self.individual, {'permissions': ['investment_unknown']}).status_code, 400)
+        self.patch_account(self.individual, {'permissions': ['investment', 'investment_dashboard']})
+
+        self.request_as(self.login('client', self.individual.email))
+        self.assertEqual(self.get('workspace/?module=investment').status_code, 200)
+        investment = {'category': self.investment_category.id, 'data': {'name': 'Hidden page deposit', 'value': 100}}
+        goal = {'category': self.goal_category.id, 'data': {'name': 'Hidden page goal', 'target': 1000, 'status': 'Not Started'}}
+        self.assertEqual(self.post('records/investment/', investment).status_code, 403)
+        self.assertEqual(self.post('records/goal/', goal).status_code, 403)
+
+        self.request_as(self.login('admin', self.admin.email))
+        self.patch_account(self.individual, {'permissions': ['investment', 'investment_goals']})
+        self.request_as(self.login('client', self.individual.email))
+        self.assertEqual(self.post('records/goal/', goal).status_code, 201)
+        self.assertEqual(self.post('records/investment/', investment).status_code, 403)
 
     def test_master_backup_and_deactivation_preserve_historical_category(self):
         self.request_as(self.login('admin', self.admin.email))

@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { portalRequest } from './api.js';
 import { AccountTypeBadge, Badge, ErrorText, Field, Modal, Select, Table } from './components.jsx';
-import { HoldingTable } from './Portfolio.jsx';
-import { FREQUENCIES, GOAL_STATUSES, POLICY_TYPES, fieldValue, memberName, money, options } from './data.js';
+import { Details, HoldingTable } from './Portfolio.jsx';
+import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup } from './data.js';
+
+const purchaseDate = 'Purchase date';
+const minDate = '0001-01-01';
+const maxDate = '9999-12-31';
 
 const investmentFields = [
   ['name', 'Investment / Product Name', 'text', true], ['institution', 'Financial institution / AMC / Bank'],
@@ -12,11 +16,11 @@ const investmentFields = [
 ];
 
 const policyFields = [
-  ['name', 'Product / policy name', 'text', true], ['insurer', 'Insurer', 'text', true],
-  ['number', 'Policy number', 'text', true], ['plan_type', 'Plan type'],
-  ['cover', 'Stated cover (₹)', 'number', true], ['premium', 'Premium (₹)', 'number', true],
-  ['frequency', 'Premium frequency', FREQUENCIES, true], ['start_date', 'Start date', 'date'],
-  ['maturity_date', 'Maturity date', 'date'], ['renewal', 'Renewal date', 'date'],
+  ['name', 'Product / Plan Name', 'text', true], ['number', 'Policy Number', 'text', true],
+  ['insurer', 'Insurer', 'text', true], ['plan_type', 'Policy Type / Subtype'],
+  ['cover', 'Cover / IDV (₹)', 'number', true], ['premium', 'Premium / Payment (₹)', 'number', true],
+  ['frequency', 'Frequency', FREQUENCIES, true], ['renewal', 'Next Premium Due', 'date'],
+  ['maturity_date', 'Maturity / Expiry', 'date'], ['start_date', 'Start date', 'date'],
 ];
 
 const goalFields = [
@@ -27,7 +31,7 @@ const goalFields = [
 const investmentExtras = {
   'Mutual Funds': ['Scheme name', 'AMC name', 'Folio number', 'Scheme category', 'Units', 'Purchase NAV', 'Current NAV'],
   'Fixed Deposit (FD)': ['FD reference number', 'Principal amount', 'Interest rate (%)', 'Start date', 'Interest payout frequency', 'Maturity amount'],
-  'Kisan Vikas Patra (KVP)': ['Certificate number', 'Post office', 'Purchase amount', 'Purchase date', 'Maturity amount'],
+  'Kisan Vikas Patra (KVP)': ['Certificate number', 'Post office', 'Purchase amount', purchaseDate, 'Maturity amount'],
   'Public Provident Fund (PPF)': ['PPF account reference', 'Account opening date', 'Financial year', 'Total deposits', 'Current balance', 'Interest rate (%)', 'Interest rate effective date'],
   'Pension Schemes': ['Pension scheme name', 'PRAN / Account reference', 'Contribution amount', 'Contribution frequency', 'Total contributions', 'Expected retirement date'],
 };
@@ -40,18 +44,36 @@ const policyExtras = {
 };
 
 const kindNames = { holding: 'Mutual Fund CAS', policy: 'Insurance Policy', investment: 'Investment', goal: 'Financial Goal' };
+const policyPageForType = (type) => 'insurance-' + policyGroup({ data: { policy_type: type } });
 
 function DataFields({ fields, values, prefix = '' }) {
   return <div className="portal-grid">{fields.map(([key, label, type = 'text', required]) => Array.isArray(type)
     ? <Select key={key} name={prefix + key} label={label} choices={[['', 'Select…'], ...options(type)]}
       defaultValue={values[key] ?? ''} required={required} />
     : <Field key={key} name={prefix + key} label={label} defaultValue={values[key] ?? ''} required={required}
-      type={type} maxLength={type === 'text' ? 250 : undefined} min={type === 'number' ? (key === 'target' ? '0.01' : 0) : undefined}
+      type={type} maxLength={type === 'text' ? 250 : undefined}
+      min={type === 'date' ? minDate : type === 'number' ? (key === 'target' ? '0.01' : 0) : undefined}
+      max={type === 'date' ? maxDate : undefined}
       step={type === 'number' ? 'any' : undefined} />)}</div>;
 }
 
 function readFields(form, fields, prefix = '') {
   return Object.fromEntries(fields.map(([key, , type]) => [key, fieldValue(form.get(prefix + key) ?? '', type)]));
+}
+
+function isCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < minDate || value > maxDate) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+// Older detail dates were typed as free text (usually DD-MM-YYYY); convert them for the date picker.
+function toCalendarDate(value) {
+  const text = String(value ?? '').trim();
+  if (isCalendarDate(text)) return text;
+  const match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text);
+  const iso = match ? `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}` : '';
+  return isCalendarDate(iso) ? iso : '';
 }
 
 function categoryChoices(categories, kind, row) {
@@ -102,11 +124,14 @@ function GoalAssignments({ investments, row, member, account, selected, setSelec
     })} empty="No investment records are available." /></fieldset>;
 }
 
-export function RecordForm({ kind, row, account, initialMember, categories: initialCategories, investments, prefix, onClose, onSaved }) {
+export function RecordForm({ kind, row, account, initialMember, policyPage, categories: initialCategories, investments, prefix, onClose, onSaved }) {
   const values = row?.data ?? {};
+  const policyTypes = !row && policyPage?.startsWith('insurance-')
+    ? POLICY_TYPES.filter((type) => policyPageForType(type) === policyPage) : POLICY_TYPES;
   const [member, setMember] = useState(row?.member ?? initialMember ?? null);
   const [category, setCategory] = useState(row?.category || '');
-  const [policyType, setPolicyType] = useState(values.policy_type || 'Life');
+  const [policyType, setPolicyType] = useState(values.policy_type ?? (policyPage === 'insurance-general' ? '' : policyTypes[0]));
+  const [payment, setPayment] = useState({ premium: values.premium ?? '', frequency: values.frequency ?? 'Yearly' });
   const [selected, setSelected] = useState(row?.investments ?? []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -115,16 +140,38 @@ export function RecordForm({ kind, row, account, initialMember, categories: init
   const choices = categoryChoices(categories, kind, row);
   const categoryName = categories.find((item) => item.id === Number(category))?.name ?? row?.category_name;
   const fields = kind === 'policy' ? policyFields : kind === 'goal' ? goalFields : investmentFields;
-  const extraNames = kind === 'policy' ? (policyExtras[policyType] ?? ['Insured persons / details', 'Additional coverage notes'])
+  const extraNames = kind === 'policy' && policyType ? (policyExtras[policyType] ?? ['Insured persons / details', 'Additional coverage notes'])
     : kind === 'investment' ? (investmentExtras[categoryName] ?? []) : [];
-  const extra = [...new Set([...extraNames, ...(row?.data.details ? Object.keys(row.data.details) : [])])].map((name) => [name, name]);
+  const details = values.details ?? {};
+  const extra = [...new Set([...extraNames, ...Object.keys(details)])].map((name) => [
+    name, name, isDateDetail(name) ? 'date' : 'text',
+  ]);
+  const detailValues = { ...details };
+  const legacyDates = {};
+  extra.filter(([, , type]) => type === 'date').forEach(([name]) => {
+    if (!details[name]) return;
+    detailValues[name] = toCalendarDate(details[name]);
+    if (!detailValues[name]) legacyDates[name] = details[name];
+  });
+  const policyCategory = policyType && INSURANCE_PAGES.find(([page]) => page === policyPageForType(policyType))?.[1];
+  const annualised = payment.premium === '' || payment.frequency === 'Single' ? '—' : money(annualPremium({ data: payment }));
+
+  function updatePayment({ target }) {
+    const { name, value } = target;
+    if (name === 'premium' || name === 'frequency') {
+      setPayment((previous) => ({ ...previous, [name]: value }));
+    }
+  }
 
   async function submit(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const data = { ...readFields(form, fields), notes: form.get('notes') };
     if (kind === 'policy') data.policy_type = policyType;
-    if (extra.length) data.details = readFields(form, extra, 'detail:');
+    if (extra.length) {
+      data.details = readFields(form, extra, 'detail:');
+      Object.entries(legacyDates).forEach(([name, value]) => { data.details[name] ??= value; });
+    }
     setError('');
     setBusy(true);
     try {
@@ -140,16 +187,22 @@ export function RecordForm({ kind, row, account, initialMember, categories: init
   }
 
   return <Modal title={(row ? 'Edit ' : kind === 'goal' ? 'Create ' : 'Add ') + kindNames[kind]} onClose={busy ? undefined : onClose}>
-    <form className="portal-form" onSubmit={submit}>
+    <form className="portal-form" onSubmit={submit} onChange={kind === 'policy' ? updatePayment : undefined}>
+      {kind === 'policy' && <Details entries={[[ 'Client', account.name ], [ 'Insurance group', policyCategory ]]} />}
       <OwnerSelect account={account} member={member} disabled={Boolean(row)} onChange={(value) => { setMember(value); setSelected([]); }} />
       {kind !== 'policy' && <Select label={kind === 'goal' ? 'Goal category' : 'Investment category'} value={category}
         onChange={(event) => setCategory(event.target.value)} choices={choices} disabled={master.loading || Boolean(master.error)} required />}
       {kind !== 'policy' && !master.loading && !master.error && choices.length === 1 && <p>No active categories available.</p>}
-      {kind === 'policy' && <Select label="Policy type" value={policyType} onChange={(event) => setPolicyType(event.target.value)}
-        choices={options(POLICY_TYPES)} required />}
+      {kind === 'policy' && <Select label="Policy Category" value={policyType} onChange={(event) => setPolicyType(event.target.value)}
+        choices={[[ '', 'Select a policy category' ], ...options(policyTypes)]} required />}
       <DataFields fields={fields} values={{ frequency: 'Yearly', status: 'Not Started', ...values }} />
+      {kind === 'policy' && <Details entries={[
+        ['Annualised Premium', annualised], ['Verification', <Badge tone="gold">Unverified</Badge>],
+      ]} />}
       {extra.length > 0 && <fieldset><legend>{kind === 'policy' ? 'Policy details' : categoryName + ' Details'}</legend>
-        <DataFields fields={extra} values={values.details ?? {}} prefix="detail:" /></fieldset>}
+        <DataFields fields={extra} values={detailValues} prefix="detail:" />
+        {Object.entries(legacyDates).map(([name, value]) => <small key={name}>{name} was saved as {value}. Select a date to replace it.</small>)}
+      </fieldset>}
       <Field label="Notes"><textarea name="notes" rows={3} defaultValue={values.notes || ''} maxLength={2000} /></Field>
       {kind === 'goal' && <GoalAssignments investments={investments} row={row} member={member} account={account}
         selected={selected} setSelected={setSelected} />}
@@ -176,7 +229,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   const categories = master.categories;
   const activeName = categories.find((item) => item.id === Number(category))?.name;
   const holding = kind === 'holding';
-  const fields = kind === 'policy' ? [['policy_type', 'Policy type', POLICY_TYPES, true], ...policyFields] : investmentFields;
+  const fields = kind === 'policy' ? [['policy_type', 'Policy Category', POLICY_TYPES, true], ...policyFields] : investmentFields;
   const canExtract = Boolean(file && (kind !== 'investment' || (category && !master.loading && !master.error))
     && (account.role !== 'family' || member));
 

@@ -104,7 +104,7 @@ export default function ClientPlanPage() {
   const tab = TABS[active];
   const prev = TABS[active - 1];
   const next = TABS[active + 1];
-  const name = `${client.title}. ${titleCase(firstLast(client.full_name))}`;
+  const name = [client.title && `${client.title}.`, titleCase(firstLast(client.full_name))].filter(Boolean).join(' ');
   const incomeAmount = incomeTotal(income);
   const expensesAmount = expensesTotal(expenses);
   const savingsAmount = incomeAmount - expensesAmount; // the "Savings / mo" card
@@ -216,7 +216,7 @@ export default function ClientPlanPage() {
         </button>
         <span className="plan__avatar">{initials(client.full_name)}</span>
         <div>
-          <p className="plan__crumb">Client Reports / {client.plan_name}</p>
+          <p className="plan__crumb">Client Reports / {client.portal_member && client.portal_account_name ? `${client.portal_account_name} / ` : ''}{client.plan_name}</p>
           <h1>
             {name}
             <span className={`plan__status${dirty ? '' : ' plan__status--ok'}`}>{dirty ? 'Unsaved changes' : 'All changes saved'}</span>

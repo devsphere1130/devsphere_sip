@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileText, Plus, TrendingUp, UserCheck, Users } from 'lucide-react';
 import { AccountTypeBadge, Badge, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
-import { ADMIN_PATH, MODULES, RELATIONSHIPS, add, annualPremium, dateLabel, known, latestValue, memberName, money, options, recordsOf, scoped } from './data.js';
+import { ADMIN_PATH, ALL_PERMISSIONS, MODULES, MODULE_PAGES, RELATIONSHIPS, moduleCount, add, annualPremium, dateLabel, known, latestValue, memberName, money, options, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
 import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage } from './Portfolio.jsx';
 import { HoldingsWorkspace } from './HoldingsWorkspace.jsx';
-import { InvestmentDetail, InvestmentTable } from './Investments.jsx';
+import { GoalsPage, InvestmentDashboard, InvestmentDetail, InvestmentTable } from './Investments.jsx';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
 import { Masters } from './Masters.jsx';
 import './dashboard.css';
@@ -14,10 +14,29 @@ import './dashboard.css';
 const blankMember = { name: '', relationship: 'Other', birth_date: '', email: '', phone: '', active: true };
 
 function Permissions({ values, onChange }) {
+  const toggle = (id) => {
+    if (values.includes(id)) {
+      const pages = (MODULE_PAGES[id] ?? []).map(([page]) => page);
+      return onChange(values.filter((value) => value !== id && !pages.includes(value)));
+    }
+    const pages = (MODULE_PAGES[id] ?? []).map(([page]) => page);
+    // Turning a module on with none of its pages selected enables every page.
+    const added = pages.some((page) => values.includes(page)) ? [id] : [id, ...pages];
+    onChange([...values, ...added]);
+  };
+  const togglePage = (module, page) => {
+    const next = values.includes(page) ? values.filter((value) => value !== page) : [...values, page];
+    const pages = MODULE_PAGES[module].map(([id]) => id);
+    onChange(pages.some((id) => next.includes(id)) ? next : next.filter((value) => value !== module));
+  };
   return <fieldset><legend>Visible Modules</legend>
-    {MODULES.map(([id, label]) => <label className="portal-check" key={id}><input type="checkbox"
-      checked={values.includes(id)} onChange={() => onChange(values.includes(id)
-        ? values.filter((value) => value !== id) : [...values, id])} />{label}</label>)}
+    {MODULES.map(([id, label]) => <div key={id}>
+      <label className="portal-check"><input type="checkbox" checked={values.includes(id)} onChange={() => toggle(id)} />{label}</label>
+      {MODULE_PAGES[id] && values.includes(id) && <div className="portal-check-pages" role="group" aria-label={label + ' pages'}>
+        {MODULE_PAGES[id].map(([page, pageLabel]) => <label className="portal-check" key={page}><input type="checkbox"
+          checked={values.includes(page)} onChange={() => togglePage(id, page)} />{pageLabel}</label>)}
+      </div>}
+    </div>)}
   </fieldset>;
 }
 
@@ -37,7 +56,7 @@ function MemberFields({ value, onChange }) {
 const memberPayload = ({ id, ...row }) => ({ ...row, birth_date: row.birth_date || null });
 
 function AccountEditor({ account, role, onClose, onSaved }) {
-  const [permissions, setPermissions] = useState(account?.permissions ?? MODULES.map(([id]) => id));
+  const [permissions, setPermissions] = useState(account?.permissions ?? ALL_PERMISSIONS);
   const [members, setMembers] = useState([blankMember]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -152,7 +171,7 @@ function AdminDashboard({ accounts, workspace, onAdd, onPermissions, openDocumen
       <><strong>{row.name}</strong><small>{row.role === 'family' ? 'Family' : 'Individual'} · {row.email}</small></>,
       <><strong>{known(ownFunds, latestValue)}</strong><small>{quantity(ownFunds.length, 'scheme')}</small></>,
       <><strong>{quantity(ownPolicies.length, 'policy', 'policies')}</strong><small>{money(add(ownPolicies, annualPremium))} annual premium</small></>,
-      quantity(row.permissions.length, 'module'), statusBadge(row),
+      quantity(moduleCount(row.permissions), 'module'), statusBadge(row),
       <div className="portal-actions"><button onClick={() => onPermissions(row)}>Permissions</button>{preview(row, 'Preview')}</div>,
     ]];
   });
@@ -251,7 +270,7 @@ function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions
         <small>{row.email}</small><p>Client ID {row.id} · Username {row.username}</p>
         {family && <p>{row.members.length} members · {funds.length} schemes · {recordsOf(assets, 'policy').length} policies<br />
           Estimated MF value <strong>{known(funds, latestValue)}</strong></p>}
-        <p>{row.permissions.length} enabled modules</p>
+        <p>{moduleCount(row.permissions)} enabled modules</p>
         <div className="portal-actions">
           {family && <button className="portal-primary" onClick={() => onFamily(row)}>View Family →</button>}
           <button onClick={() => open(row, row.role)}>{family ? 'Edit Family Login' : 'Edit / Credentials'}</button>
@@ -369,7 +388,8 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
   const goAccount = (row, next) => { setSelected(String(row.id)); go(next); };
   const openDocument = (row) => goAccount({ id: row.account_id }, documentPages[row.kind]);
   const openUpload = (kind, member = null) => account && setModal({ account, kind, member, type: 'upload' });
-  const onPolicy = (row) => setModal({ account: row ? byId(row.account) : account, row, kind: 'policy', type: 'record' });
+  const openInvestment = () => account && setModal({ account, row: null, kind: 'investment', type: 'record' });
+  const onPolicy = (row) => setModal({ account: row ? byId(row.account) : account, row, policyPage: page, kind: 'policy', type: 'record' });
   const records = account ? workspace.records.filter((row) => row.account === account.id) : workspace.records;
 
   async function changeAccount(row) {
@@ -381,6 +401,23 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     } catch (failure) {
       setError(failure.message);
     }
+  }
+
+  async function adminDelete(path) {
+    try {
+      await portalRequest(path, { method: 'DELETE' });
+      reload();
+    } catch (failure) {
+      setError(failure.message);
+    }
+  }
+
+  function deleteGoal(row) {
+    if (window.confirm('Delete ' + row.data.name + '?')) adminDelete('accounts/' + row.account + '/records/goal/' + row.id + '/');
+  }
+
+  function unassignGoal(goal, row) {
+    adminDelete('accounts/' + goal.account + '/records/goal/' + goal.id + '/investments/' + row.id + '/');
   }
 
   async function deletePolicy(row) {
@@ -424,11 +461,36 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         documents={workspace.documents.filter((row) => row.kind === 'holding' && row.account_id === account?.id)}
         reload={reload} />;
       break;
+    case 'investments-dashboard':
+      content = <InvestmentDashboard key={selected} rows={recordsOf(records, 'investment')} goals={recordsOf(records, 'goal')}
+        account={account} go={go} label="Administration" links={{ management: 'investments', goals: 'investments-goals' }}
+        owner={ownerName} accountFor={(row) => byId(row.account)}>
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all /></Panel>
+      </InvestmentDashboard>;
+      break;
+    case 'investments-goals':
+      content = <GoalsPage key={selected} goals={recordsOf(records, 'goal')} investments={recordsOf(records, 'investment')}
+        account={account} label="Administration" owner={ownerName}
+        createHint={account ? undefined : 'Select a client account first'}
+        onEdit={(row) => setModal({ account: row ? byId(row.account) : account, row, kind: 'goal', type: 'record' })}
+        onDelete={deleteGoal} onUnassign={unassignGoal}>
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all /></Panel>
+      </GoalsPage>;
+      break;
     case 'investments': {
       const investments = recordsOf(records, 'investment');
       const docs = workspace.documents.filter((row) => row.kind === 'investment' && (!account || row.account_id === account.id));
       content = <>
-        <Heading title="Client Investment Portfolios" description="Inspect client investments, sources, and member ownership." />
+        <Heading title="Client Investment Portfolios" description="Inspect client investments, sources, and member ownership.">
+          <button className="portal-primary" type="button" disabled={!account} onClick={openInvestment}
+            title={!account ? 'Select a client account first' : undefined}>
+            <Plus size={16} aria-hidden="true" /> Add Manually
+          </button>
+          <button type="button" disabled={!account} onClick={() => openUpload('investment')}
+            title={!account ? 'Select a client account first' : undefined}>
+            <FileText size={16} aria-hidden="true" /> Upload Statement PDF
+          </button>
+        </Heading>
         <Metrics items={[
           ['Investments', investments.length], ['Total Invested', known(investments, (row) => row.data.invested)],
           ['Current Value', known(investments, (row) => row.data.value)], ['Categories', new Set(investments.map((row) => row.category)).size],
@@ -466,7 +528,16 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     {modal?.type === 'upload' && <UploadForm kind={modal.kind} initialMember={modal.member} account={modal.account}
       categories={categories} prefix={prefixFor(modal.account)} onClose={() => setModal(null)} onSaved={onSaved} />}
     {modal?.type === 'record' && (modal.account ? <RecordForm kind={modal.kind} row={modal.row} account={modal.account}
-      categories={categories} investments={[]} prefix={prefixFor(modal.account)} onClose={() => setModal(null)} onSaved={onSaved} />
-      : <Modal title="Add Insurance Policy" onClose={() => setModal(null)}><p className="portal-form">Choose a client account first.</p></Modal>)}
+      policyPage={modal.policyPage} categories={categories}
+      investments={modal.kind === 'goal' ? recordsOf(workspace.records, 'investment').filter((row) => row.account === modal.account.id) : []}
+      prefix={prefixFor(modal.account)}
+      onClose={() => setModal(null)} onSaved={onSaved} />
+      : <Modal title="Add Insurance Policy" onClose={() => setModal(null)}><div className="portal-form">
+        {modal.row || !accounts.length ? <p>{modal.row ? 'The policy account could not be found.' : 'Create a client account before adding a policy.'}</p>
+          : <AccountPicker accounts={accounts} selected="" setSelected={(id) => {
+            const owner = byId(id);
+            if (owner) setModal({ ...modal, account: owner });
+          }} />}
+      </div></Modal>)}
   </>;
 }

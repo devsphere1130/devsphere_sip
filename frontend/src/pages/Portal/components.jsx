@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 
 export function Heading({ label, title, description, children }) {
   return <header className="portal-heading">
@@ -8,8 +9,8 @@ export function Heading({ label, title, description, children }) {
   </header>;
 }
 
-export function Panel({ title, children, action }) {
-  return <section className="portal-panel">
+export function Panel({ id, title, children, action }) {
+  return <section id={id} className="portal-panel">
     {title && <div className="portal-panel-heading"><h2>{title}</h2>{action}</div>}
     {children}
   </section>;
@@ -88,6 +89,47 @@ export function Bars({ title, rows, currency = true }) {
       {secondary && <small>{secondary}</small>}
     </li>
   ))}</ul> : <p className="portal-empty">No data to display.</p>}</Panel>;
+}
+
+// Navy-and-gold categorical order (validated for colour-blind separation). Never cycled: extra slices fold into "Other".
+export const CHART_COLORS = ['#b8862b', '#2b5c99', '#8a5a17', '#4f86c6', '#d9a84e', '#a14a6e'];
+const REMAINING_COLOR = '#ece3d0';
+
+function sliceRows(rows) {
+  const positive = rows.filter(([, amount]) => amount > 0).sort((a, b) => b[1] - a[1]);
+  if (positive.length <= CHART_COLORS.length) return positive;
+  const kept = positive.slice(0, CHART_COLORS.length - 1);
+  return [...kept, ['Other', positive.slice(kept.length).reduce((sum, [, amount]) => sum + amount, 0)]];
+}
+
+// Part-of-whole chart. `progress` draws the first slice against a neutral "remaining" slice and shows its share in the centre.
+export function Donut({ title, rows, currency = true, progress, empty = 'No data to display.' }) {
+  const slices = progress ? rows : sliceRows(rows);
+  const total = slices.reduce((sum, [, amount]) => sum + amount, 0);
+  const format = (amount) => currency ? moneyLabel(amount) : amount.toLocaleString('en-IN');
+  const colorAt = (index) => progress && index > 0 ? REMAINING_COLOR : CHART_COLORS[index];
+  const share = (amount) => total ? Math.round(amount / total * 100) : 0;
+  const data = slices.map(([name, value]) => ({ name, value }));
+  return <Panel title={title}>{total > 0 ? <div className="portal-donut">
+    <div className="portal-donut-chart">
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie data={data} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="92%" startAngle={90} endAngle={-270}
+            stroke="#fff" strokeWidth={2} isAnimationActive={false}>
+            {data.map(({ name }, index) => <Cell key={name} fill={colorAt(index)} />)}
+          </Pie>
+          <Tooltip formatter={(amount, name) => [format(amount) + ' · ' + share(amount) + '%', name]} />
+        </PieChart>
+      </ResponsiveContainer>
+      {progress && <strong className="portal-donut-center">{progress.label ?? share(slices[0]?.[1] ?? 0) + '%'}</strong>}
+    </div>
+    <ul className="portal-donut-legend">{slices.map(([name, amount], index) => <li key={name}>
+      <span className="portal-donut-dot" style={{ backgroundColor: colorAt(index) }} aria-hidden="true" />
+      <span>{name}</span><strong>{format(amount)}</strong><small>{share(amount)}%</small>
+    </li>)}
+      {progress?.note && <li className="portal-donut-note"><small>{progress.note}</small></li>}
+    </ul>
+  </div> : <p className="portal-empty">{empty}</p>}</Panel>;
 }
 
 const moneyLabel = (value) => value.toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });

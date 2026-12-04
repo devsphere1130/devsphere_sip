@@ -1,23 +1,37 @@
 import { useState } from 'react';
-import { Badge, ErrorText, Heading, Panel } from './components.jsx';
-import { memberName, recordsOf, scoped } from './data.js';
+import { Badge, ErrorText, Heading } from './components.jsx';
+import { investmentPages, memberName, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
 import { HoldingPage, MemberCards, Overview, PolicyPage } from './Portfolio.jsx';
 import { GoalsPage, InvestmentDashboard, InvestmentManagement } from './Investments.jsx';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
 
+const initialOf = (name) => (name.trim()[0] || '?').toUpperCase();
+
 function FamilyScope({ account, member, setMember, go }) {
-  return <div className="portal-scope"><Panel title="Family portfolio view" action={<button onClick={() => go('members')}>View Members →</button>}>
-    <div className="portal-actions" aria-label="Family portfolio view">
-      {[[null, 'Entire Family'], ...account.members.map((row) => [row.id, row.name])].map(([id, label]) => (
-        <button key={id ?? 'all'} className={member === id ? 'portal-gold' : ''} aria-pressed={member === id}
-          onClick={() => setMember(id)}>{label}</button>
-      ))}
+  const count = account.members.length;
+  const current = account.members.find((row) => row.id === member);
+  const choices = [{ id: null, name: 'Entire Family', relationship: count + (count === 1 ? ' member' : ' members') }, ...account.members];
+  return <section className="portal-scope portal-family-scope" aria-label="Family portfolio view">
+    <div className="portal-family-scope-head">
+      <span className="portal-family-scope-avatar" aria-hidden="true">{initialOf(account.name)}</span>
+      <div className="portal-family-scope-title">
+        <small>Family Portfolio</small>
+        <h2>{account.name}</h2>
+        <p>{count} registered {count === 1 ? 'member' : 'members'} · Viewing {current ? current.name : 'entire family'}</p>
+      </div>
+      <button type="button" className="portal-family-scope-link" onClick={() => go('members')}>View Members →</button>
     </div>
-  </Panel></div>;
+    <div className="portal-family-scope-members" role="group" aria-label="Choose whose portfolio to view">
+      {choices.map((row) => <button type="button" key={row.id ?? 'all'} aria-pressed={member === row.id} onClick={() => setMember(row.id)}>
+        <span className="portal-family-scope-chip" aria-hidden="true">{row.id === null ? '★' : initialOf(row.name)}</span>
+        <span><strong>{row.name}</strong><small>{row.relationship}</small></span>
+      </button>)}
+    </div>
+  </section>;
 }
 
-export function ClientWorkspace({ page, account, member, setMember, workspace, categories, reload, go, readonly }) {
+export function ClientWorkspace({ page, account, member, selectedMember = member, setMember, workspace, categories, reload, go, readonly }) {
   const [modal, setModal] = useState(null);
   const [error, setError] = useState('');
   const family = account.role === 'family';
@@ -66,7 +80,7 @@ export function ClientWorkspace({ page, account, member, setMember, workspace, c
           if (account.permissions.includes('dashboard')) go('dashboard');
           else if (account.permissions.includes('mutual')) go('mutual');
           else if (account.permissions.includes('insurance')) go('insurance');
-          else if (account.permissions.includes('investment')) go('investment-dashboard');
+          else if (investmentPages(account).length) go(investmentPages(account)[0][0]);
           else if (account.permissions.includes('reports')) go('reports');
         }} onUpload={canUpload('mutual') ? (id) => upload('holding', id) : undefined} />
       </>;
@@ -106,13 +120,13 @@ export function ClientWorkspace({ page, account, member, setMember, workspace, c
         onUpload={canUpload('mutual') ? () => upload('holding') : undefined} />;
   }
   return <>
-    {family && page !== 'members' && <FamilyScope account={account} member={member} setMember={setMember} go={go} />}
+    {family && page !== 'members' && <FamilyScope account={account} member={selectedMember} setMember={setMember} go={go} />}
     <ErrorText message={error} />
     {content}
     {modal && (modal.upload
       ? <UploadForm kind={modal.kind} account={account} initialMember={modal.member} categories={categories}
         prefix="" onClose={() => setModal(null)} onSaved={onSaved} />
       : <RecordForm kind={modal.kind} row={modal.row} account={account} initialMember={modal.member} categories={categories}
-        investments={investments} prefix="" onClose={() => setModal(null)} onSaved={onSaved} />)}
+        policyPage={page} investments={investments} prefix="" onClose={() => setModal(null)} onSaved={onSaved} />)}
   </>;
 }

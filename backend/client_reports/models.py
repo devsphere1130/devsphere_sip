@@ -10,8 +10,10 @@ class Client(models.Model):
         DR = 'Dr', 'Dr.'
 
     advisor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='clients')
-    title = models.CharField(max_length=3, choices=Title.choices, default=Title.MR)
-    full_name = models.CharField(max_length=150)
+    portal_account = models.ForeignKey('portals.PortalAccount', null=True, blank=True, on_delete=models.PROTECT)
+    portal_member = models.ForeignKey('portals.PortalMember', null=True, blank=True, on_delete=models.PROTECT)
+    title = models.CharField(max_length=3, choices=Title.choices, default=Title.MR, blank=True)
+    full_name = models.CharField(max_length=160)
     plan_name = models.CharField(max_length=200)
     mobile = models.CharField(max_length=15, blank=True)
     email = models.EmailField(blank=True)
@@ -24,6 +26,17 @@ class Client(models.Model):
 
     class Meta:
         ordering = ['-updated_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['advisor', 'portal_account'],
+                condition=models.Q(portal_account__isnull=False, portal_member__isnull=True),
+                name='unique_advisor_individual_report',
+            ),
+            models.UniqueConstraint(
+                fields=['advisor', 'portal_member'], condition=models.Q(portal_member__isnull=False),
+                name='unique_advisor_family_member_report',
+            ),
+        ]
 
     def __str__(self):
         return self.plan_name
@@ -33,7 +46,7 @@ class ClientProfile(models.Model):
     """Client Info tab (one row per client)."""
 
     client = models.OneToOneField(Client, on_delete=models.CASCADE, related_name='profile')
-    client_name = models.CharField(max_length=150, blank=True)
+    client_name = models.CharField(max_length=160, blank=True)
     spouse_name = models.CharField(max_length=150, blank=True)
     phone = models.CharField(max_length=15, blank=True)
     email = models.EmailField(blank=True)

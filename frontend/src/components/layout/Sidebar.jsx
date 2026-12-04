@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Calculator, FileText, KeyRound, LayoutDashboard, LogOut, PieChart, Shield,
+import { Calculator, ChevronDown, FileText, KeyRound, LayoutDashboard, LogOut, PieChart, Shield,
   SlidersHorizontal, TrendingUp, User, Users, Wallet } from 'lucide-react';
 import logo from '../../assets/images/logo-small.png';
 import { logout, getUserEmail } from '../../services/authService.js';
-import { ADMIN_PATH } from '../../pages/Portal/data.js';
+import { ADMIN_INVESTMENT_PAGES, ADMIN_PATH, INSURANCE_PAGES } from '../../pages/Portal/data.js';
 
 import './Sidebar.css';
 
@@ -16,9 +17,10 @@ const NAV_GROUPS = [
   ] },
   { label: 'Portfolios', items: [
     { to: ADMIN_PATH + '/funds', label: 'Mutual Fund Holdings', icon: TrendingUp },
-    { to: ADMIN_PATH + '/investments', label: 'Investment Portfolio', icon: Wallet },
+    { to: ADMIN_PATH + '/investments-dashboard', label: 'Investment Portfolio', icon: Wallet,
+      children: ADMIN_INVESTMENT_PAGES.map(([page, label]) => ({ to: ADMIN_PATH + '/' + page, label })) },
     { to: ADMIN_PATH + '/policies', label: 'Insurance Policies', icon: Shield,
-      related: ['life', 'health', 'general'].map((group) => ADMIN_PATH + '/insurance-' + group) },
+      children: INSURANCE_PAGES.map(([page, label]) => ({ to: ADMIN_PATH + '/' + page, label })) },
   ] },
   { label: 'Tools', items: [
     { to: '/client-reports', label: 'Client Reports', icon: FileText },
@@ -32,19 +34,46 @@ export default function Sidebar({ open, onNavigate, sidebarRef }) {
   const navigate = useNavigate();
   const location = useLocation();
   const activePath = location.pathname.replace(/\/$/, '');
+  const [collapsed, setCollapsed] = useState({});
 
   const handleLogout = () => {
     logout();
     navigate('/login', { replace: true });
   };
 
-  function navItem({ to, label, icon: Icon, related = [] }) {
-    const active = activePath === to || activePath.startsWith(to + '/') || related.includes(activePath)
-      || (to === dashboard.to && activePath === ADMIN_PATH);
-    return <Link key={to} to={to} onClick={onNavigate}
-      aria-current={active ? 'page' : undefined} className={'sidebar__link' + (active ? ' sidebar__link--active' : '')}>
+  function navItem({ to, label, icon: Icon, related = [], children }) {
+    const activeChild = children?.some((child) => child.to === activePath);
+    // A parent that opens one of its own sub-pages is highlighted through that sub-page instead.
+    const active = !activeChild && (activePath === to || activePath.startsWith(to + '/') || related.includes(activePath)
+      || (to === dashboard.to && activePath === ADMIN_PATH));
+    const expanded = !collapsed[to];
+    const subnavId = 'sidebar-pages-' + label.toLowerCase().replace(/\W+/g, '-');
+    const highlighted = active || (activeChild && !expanded);
+    const link = <Link key={to} to={to} onClick={onNavigate}
+      aria-current={active ? 'page' : undefined} className={'sidebar__link' + (highlighted ? ' sidebar__link--active' : '')}>
       <Icon size={17} aria-hidden="true" /> <span>{label}</span>
     </Link>;
+
+    if (!children) return link;
+
+    return <div key={to}>
+      <div className="sidebar__link-row">
+        {link}
+        <button type="button" className="sidebar__toggle" aria-label={'Toggle ' + label}
+          aria-expanded={expanded} aria-controls={subnavId}
+          onClick={() => setCollapsed((state) => ({ ...state, [to]: expanded }))}>
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <ul className="sidebar__subnav" id={subnavId} hidden={!expanded}>
+        {children.map((child) => (
+          <li key={child.to}>
+            <Link to={child.to} onClick={onNavigate} aria-current={expanded && activePath === child.to ? 'page' : undefined}
+              className={'sidebar__link' + (activePath === child.to ? ' sidebar__link--active' : '')}>{child.label}</Link>
+          </li>
+        ))}
+      </ul>
+    </div>;
   }
 
   return (

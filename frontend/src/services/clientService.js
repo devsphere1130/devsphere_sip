@@ -18,7 +18,9 @@ async function authed(path, options = {}) {
 
 export const listClients = () => authed('/clients/');
 
-export const createClient = (payload) => authed('/clients/', { method: 'POST', body: payload });
+export const listReportAccounts = () => authed('/portal/accounts/');
+
+export const createReport = (payload) => authed('/clients/from-account/', { method: 'POST', body: payload });
 
 export const getPlan = (id) => authed(`/clients/${id}/plan/`);
 

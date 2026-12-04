@@ -9,30 +9,45 @@ export const MODULES = [
   ['investment', 'Investment Portfolio'],
 ];
 
-export const INSURANCE_PAGES = [
-  ['insurance-life', 'Life Insurance'], ['insurance-health', 'Health Insurance'], ['insurance-general', 'General Insurance'],
-];
-
+// Pages inside Investment Portfolio; the admin enables each one per account.
 const INVESTMENT_PAGES = [
-  ['investment-dashboard', 'Investment Dashboard'], ['investment-management', 'Investment Management'],
-  ['investment-goals', 'Financial Goals'],
+  ['investment-dashboard', 'Investment Dashboard', 'investment_dashboard'],
+  ['investment-management', 'Investment Management', 'investment_management'],
+  ['investment-goals', 'Financial Goals', 'investment_goals'],
+];
+export const MODULE_PAGES = { investment: INVESTMENT_PAGES.map(([, label, permission]) => [permission, label]) };
+export const ALL_PERMISSIONS = MODULES.flatMap(([id]) => [id, ...(MODULE_PAGES[id] ?? []).map(([page]) => page)]);
+export const moduleCount = (permissions) => MODULES.filter(([id]) => permissions.includes(id)).length;
+
+export function investmentPages(account) {
+  if (!account.permissions.includes('investment')) return [];
+  return INVESTMENT_PAGES.filter(([, , permission]) => account.permissions.includes(permission)).map(([id, label]) => [id, label]);
+}
+
+export const POLICY_GROUP_LABELS = { life: 'Life Insurance', health: 'Health Insurance', general: 'General Insurance' };
+export const INSURANCE_PAGES = Object.entries(POLICY_GROUP_LABELS).map(([group, label]) => ['insurance-' + group, label]);
+
+
+export const ADMIN_INVESTMENT_PAGES = [
+  ['investments-dashboard', 'Investment Dashboard'], ['investments', 'Investment Management'], ['investments-goals', 'Financial Goals'],
 ];
 
 export const ADMIN_NAV = [
   ['dashboard', 'Dashboard', '▦'], ['clients', 'Individual Clients', '♙'],
   ['families', 'Family Accounts', '♧'], ['permissions', 'Module Permissions', '⚿'],
   ['documents', 'Uploaded Documents', '▤'], ['funds', 'All MF Holdings', '↗'],
-  ['investments', 'Investment Portfolio', '◈'], ['masters', 'Masters', '⚙'],
+  ['investments-dashboard', 'Investment Portfolio', '◈', ADMIN_INVESTMENT_PAGES], ['masters', 'Masters', '⚙'],
   ['policies', 'All Policies', '⬡', INSURANCE_PAGES],
 ];
 
 export function clientNav(account) {
   const family = account.role === 'family';
   const allowed = (module) => account.permissions.includes(module);
+  const investment = investmentPages(account);
   return [
     allowed('dashboard') && ['dashboard', family ? 'Family Dashboard' : 'Overview Dashboard', '▦'],
     family && ['members', 'Family Members', '♧'],
-    allowed('investment') && ['investment-dashboard', 'Investment Portfolio', '◈', INVESTMENT_PAGES],
+    investment.length > 0 && [investment[0][0], 'Investment Portfolio', '◈', investment],
     allowed('mutual') && ['mutual', 'Mutual Funds', '↗'],
     allowed('insurance') && ['insurance', 'Insurance Policies', '⬡', INSURANCE_PAGES],
     allowed('reports') && ['reports', 'Reports', '◫'],
@@ -55,6 +70,13 @@ const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'IN
 const dates = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 export const money = (amount) => amount == null ? 'Pending' : rupees.format(amount);
 export const dateLabel = (value) => value ? dates.format(new Date(value.length === 10 ? value + 'T00:00:00' : value)) : '—';
+export const isDateDetail = (name) => /\bdate$/i.test(name.trim());
+export const detailEntries = (details) => Object.entries(details ?? {}).map(([name, value]) => [
+  name, isDateDetail(name) && /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? dateLabel(value) : value,
+]);
+export function localDateKey(date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
 export const add = (rows, get) => rows.reduce((total, row) => total + (get(row) ?? 0), 0);
 export const known = (rows, get) => rows.some((row) => get(row) == null)
   ? 'Pending · ' + money(add(rows, get)) + ' known'
