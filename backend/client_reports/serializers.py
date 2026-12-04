@@ -11,15 +11,18 @@ from .models import (
 
 
 class ClientSerializer(serializers.ModelSerializer):
+    portal_account_name = serializers.CharField(source='portal_account.name', allow_null=True, read_only=True)
+
     class Meta:
         model = Client
         fields = [
             'id', 'title', 'full_name', 'plan_name', 'mobile', 'email',
             'net_worth', 'monthly_surplus', 'family_members', 'advisor_name',
             'created_at', 'updated_at',
+            'portal_account', 'portal_member', 'portal_account_name',
         ]
         read_only_fields = ['id', 'net_worth', 'monthly_surplus', 'family_members',
-                            'advisor_name', 'created_at', 'updated_at']
+                            'advisor_name', 'created_at', 'updated_at', 'portal_account', 'portal_member']
         extra_kwargs = {'plan_name': {'required': False, 'allow_blank': True}}
 
     def validate_full_name(self, value):
@@ -42,6 +45,11 @@ class ClientSerializer(serializers.ModelSerializer):
             surname = attrs['full_name'].split()[-1]
             attrs['plan_name'] = f'{surname.title()} Family Financial Plan'
         return attrs
+
+
+class ReportOwnerSerializer(serializers.Serializer):
+    account_id = serializers.IntegerField(min_value=1)
+    member_id = serializers.IntegerField(min_value=1, allow_null=True, required=False)
 
 
 # ---- Financial plan: every saved tab in one request -------------------------------------------

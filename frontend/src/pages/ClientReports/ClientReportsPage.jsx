@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Search, User, ArrowRight } from 'lucide-react';
-import NewClientModal from '../../components/clients/NewClientModal.jsx';
+import NewReportModal from '../../components/clients/NewReportModal.jsx';
 import { listClients } from '../../services/clientService.js';
 import './ClientReportsPage.css';
 
 const FILTERS = [
-  { key: 'all', label: 'All clients' },
+  { key: 'all', label: 'All reports' },
   { key: 'surplus', label: 'In surplus' },
   { key: 'deficit', label: 'In deficit' },
 ];
@@ -23,8 +23,9 @@ const titleCase = (v) => v.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()
 // Map an API record to the shape the cards render.
 const toCard = (c) => ({
   id: c.id,
-  name: `${c.title.toUpperCase()} ${c.full_name.toUpperCase()}`,
-  fullName: titleCase(c.full_name),
+  name: [c.title, c.full_name].filter(Boolean).join(' ').toUpperCase(),
+  subtitle: c.portal_member ? c.portal_account_name : titleCase(c.full_name),
+  planName: c.plan_name,
   initials: initials(c.full_name),
   netWorth: Number(c.net_worth),
   surplus: Number(c.monthly_surplus),
@@ -55,15 +56,15 @@ export default function ClientReportsPage() {
   }, []);
 
   const closeModal = useCallback(() => setShowModal(false), []);
-  const handleCreated = (client) => {
-    setClients((prev) => [toCard(client), ...prev]);
+  const handleCreated = (report) => {
     setShowModal(false);
+    navigate(`/client-reports/${report.id}`);
   };
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = clients.filter((c) => {
-      if (q && !`${c.name} ${c.fullName}`.toLowerCase().includes(q)) return false;
+      if (q && !`${c.name} ${c.subtitle} ${c.planName}`.toLowerCase().includes(q)) return false;
       return filter === 'all' || status(c) === filter;
     });
     const sorters = {
@@ -87,13 +88,13 @@ export default function ClientReportsPage() {
         <div>
           <p className="reports__eyebrow">CLIENT REPORTS</p>
           <h1>Client Reports</h1>
-          <p className="reports__sub">Build and manage financial statements for each family or client.</p>
+          <p className="reports__sub">Build reports for individual clients and family members.</p>
         </div>
-        <button type="button" className="reports__new" onClick={() => setShowModal(true)}><Plus size={16} /> New Client Plan</button>
+        <button type="button" className="reports__new" onClick={() => setShowModal(true)}><Plus size={16} /> New Report</button>
       </header>
 
       <section className="reports__stats">
-        <div className="stat"><span>TOTAL CLIENTS</span><strong>{totals.count}</strong></div>
+        <div className="stat"><span>TOTAL REPORTS</span><strong>{totals.count}</strong></div>
         <div className="stat"><span>COMBINED NET WORTH</span><strong>{crore(totals.netWorth)}</strong></div>
         <div className="stat"><span>MONTHLY SURPLUS</span><strong>{inr(totals.surplus)}</strong></div>
         <div className="stat"><span>NEED ATTENTION</span><strong>{totals.negative} negative</strong></div>
@@ -104,7 +105,7 @@ export default function ClientReportsPage() {
           <Search size={15} />
           <input
             type="text"
-            placeholder="Search client plans…"
+            placeholder="Search reports…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -131,12 +132,12 @@ export default function ClientReportsPage() {
         </label>
       </section>
 
-      <p className="reports__count">Showing {visible.length} of {clients.length} clients</p>
+      <p className="reports__count">Showing {visible.length} of {clients.length} reports</p>
 
-      {loading && <p className="reports__state">Loading clients…</p>}
+      {loading && <p className="reports__state">Loading reports…</p>}
       {loadError && <p className="reports__state reports__state--error" role="alert">{loadError}</p>}
       {!loading && !loadError && clients.length === 0 && (
-        <p className="reports__state">No client plans yet. Click "New Client Plan" to add your first one.</p>
+        <p className="reports__state">No reports yet. Choose New Report to start from an existing account.</p>
       )}
 
       <div className="reports__grid">
@@ -148,7 +149,7 @@ export default function ClientReportsPage() {
                 <span className="client__avatar">{c.initials}</span>
                 <div className="client__id">
                   <h3>{c.name}{c.isNew && <em className="client__new">NEW</em>}</h3>
-                  <span>{c.fullName}</span>
+                  <span>{c.subtitle}</span>
                 </div>
                 <span className={`badge badge--${st}`}>{STATUS_LABEL[st]}</span>
               </div>
@@ -175,7 +176,7 @@ export default function ClientReportsPage() {
         })}
       </div>
 
-      {showModal && <NewClientModal onClose={closeModal} onCreated={handleCreated} />}
+      {showModal && <NewReportModal onClose={closeModal} onCreated={handleCreated} />}
     </div>
   );
 }

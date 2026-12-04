@@ -18,7 +18,9 @@ RECORD_MODULES = {
     'holding': 'mutual', 'policy': 'insurance', 'investment': 'investment',
     'goal': 'investment', 'coverage': 'insurance',
 }
-ADMIN_WRITABLE = ('holding', 'policy')
+# Pages inside Investment Portfolio that the admin can enable per account; editing a record needs its page.
+RECORD_PAGES = {'investment': 'investment_management', 'goal': 'investment_goals'}
+ADMIN_WRITABLE = ('holding', 'policy', 'goal')
 IMPORT_KINDS = ('holding', 'policy', 'investment')
 
 
@@ -202,20 +204,21 @@ def assign_investments(account, goal, ids):
 
 
 class RecordView(PortalView):
-    def get_account(self, kind, account_id):
+    def get_account(self, kind, account_id, *, creating=False):
         if kind not in RECORD_MODULES:
             raise ValidationError('Unknown record type.')
         account = self.account(account_id, lock=True)
-        if self.is_admin():
-            if kind not in ADMIN_WRITABLE:
-                raise PermissionDenied('This administration view is read-only.')
-        else:
+        if not self.is_admin():
             self.require_module(account, RECORD_MODULES[kind])
+            if kind in RECORD_PAGES:
+                self.require_module(account, RECORD_PAGES[kind])
+        elif kind not in ADMIN_WRITABLE and not (creating and kind == 'investment'):
+            raise PermissionDenied('This administration view is read-only.')
         return account
 
     @transaction.atomic
     def post(self, request, kind, account_id=None, record_id=None):
-        account = self.get_account(kind, account_id)
+        account = self.get_account(kind, account_id, creating=record_id is None)
         if kind == 'holding':
             raise PermissionDenied('Mutual fund holdings are added through CAS import.')
         serializer = RecordPayload(data=request.data)
@@ -254,11 +257,11 @@ class RecordView(PortalView):
 
 class GoalAssignmentView(PortalView):
     @transaction.atomic
-    def delete(self, request, record_id, investment_id):
-        if self.is_admin():
-            raise PermissionDenied('This administration view is read-only.')
-        account = self.account(lock=True)
-        self.require_module(account, 'investment')
+    def delete(self, request, record_id, investment_id, account_id=None):
+        account = self.account(account_id, lock=True)
+        if not self.is_admin():
+            self.require_module(account, 'investment')
+            self.require_module(account, 'investment_goals')
         goal = get_object_or_404(Record, pk=record_id, account=account, kind='goal')
         updated = Record.objects.filter(
             pk=investment_id, account=account, member=goal.member, kind='investment', assigned_goal=goal,
@@ -314,11 +317,11 @@ class ImportView(PortalView):
         if kind not in IMPORT_KINDS:
             raise ValidationError('Unknown import type.')
         account = self.account(account_id, lock=True)
-        if self.is_admin() and kind not in ADMIN_WRITABLE:
-            raise PermissionDenied('Administrators can inspect investment imports.')
         if not self.is_admin():
             self.require_module(account, RECORD_MODULES[kind])
             self.require_module(account, 'upload')
+            if kind in RECORD_PAGES:
+                self.require_module(account, RECORD_PAGES[kind])
         serializer = ImportPayload(data=request.data)
         serializer.is_valid(raise_exception=True)
         payload = serializer.validated_data

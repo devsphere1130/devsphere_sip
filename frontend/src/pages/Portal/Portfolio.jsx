@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { NavLink } from 'react-router-dom';
-import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Panel, Select, Table } from './components.jsx';
-import { ADMIN_PATH, POLICY_TYPES, add, annualPremium, dateLabel, holdingChange, known, latestValue, memberName, money, options, policyGroup, recordsOf, statementValue } from './data.js';
+import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
+import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, known, latestValue, localDateKey, memberName, money, policyGroup, recordsOf, statementValue } from './data.js';
 import { portalRequest } from './api.js';
+import { PolicyOverview } from './PolicyOverview.jsx';
 
 const navFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 6 });
 const formatNav = (value) => value > 0 ? navFormat.format(value) : 'Pending';
@@ -187,33 +187,38 @@ export function Overview({ account, rows, documents, go, onUpload, report = fals
   </>;
 }
 
-const policyTabs = ['Overview', 'Coverage Details', 'Premium Details', 'Insured Members', 'Nominee Details', 'Documents', 'Policy History'];
-
 export function Details({ entries }) {
   return <dl className="portal-details">{entries.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || '—'}</dd></div>)}</dl>;
 }
 
-export function PolicyDetails({ row, account, onClose }) {
-  const [tab, setTab] = useState('Overview');
+const displayAnnualPremium = (row) => row.data.frequency === 'Single' ? 'One-time' : money(annualPremium(row));
+
+function PolicyDetails({ row, client, onClose }) {
   const data = row.data;
-  const additional = Object.entries(data.details ?? {});
-  const byTab = {
-    Overview: [['Policy type', data.policy_type], ['Plan type', data.plan_type], ['Insurer', data.insurer], ['Policy number', data.number],
-      ['Owner', row.member ? memberName(account, row.member) : account?.name], ['Notes', data.notes]],
-    'Coverage Details': [['Stated cover', money(data.cover)], ...additional.filter(([key]) => !/insured|nominee/i.test(key))],
-    'Premium Details': [['Premium', money(data.premium)], ['Frequency', data.frequency], ['Annual premium', money(annualPremium(row))],
-      ['Single premium', data.frequency === 'Single' ? money(data.premium) : '—']],
-    'Insured Members': additional.filter(([key]) => /insured/i.test(key)),
-    'Nominee Details': additional.filter(([key]) => /nominee/i.test(key)),
-    Documents: [['Source', row.document ? 'PDF extraction · Reviewed, unverified' : 'Manual entry'], ['Document', row.document_name]],
-    'Policy History': [['Starts', dateLabel(data.start_date)], ['Renews', dateLabel(data.renewal)],
-      ['Matures', dateLabel(data.maturity_date)], ['Last updated', dateLabel(row.updated_at)]],
-  };
+  const additional = detailEntries(data.details).filter(([, value]) => value);
   return <Modal title={data.name} onClose={onClose}>
-    <div className="portal-form"><div className="portal-actions" aria-label="Policy details">
-      {policyTabs.map((name) => <button key={name} className={tab === name ? 'portal-gold' : ''} aria-pressed={tab === name}
-        onClick={() => setTab(name)}>{name}</button>)}
-    </div>{byTab[tab].length ? <Details entries={byTab[tab]} /> : <p>No details recorded.</p>}</div>
+    <div className="portal-form">
+      <h3>Policy Overview</h3>
+      <Details entries={[
+        ['Client', client], ['Insurance group', POLICY_GROUP_LABELS[policyGroup(row)]],
+        ['Category', data.policy_type], ['Policy Type', data.plan_type],
+        ['Insurer', data.insurer], ['Policy Number', data.number],
+        ['Start date', dateLabel(data.start_date)], ['Maturity / Expiry', dateLabel(data.maturity_date)],
+      ]} />
+      <h3>Coverage and Payments</h3>
+      <Details entries={[
+        ['Cover / IDV', money(data.cover)], ['Premium / Payment', money(data.premium)],
+        ['Frequency', data.frequency], ['Annualised Premium', displayAnnualPremium(row)],
+        ['Next Premium Due', dateLabel(data.renewal)],
+      ]} />
+      {additional.length > 0 && <><h3>Policy-specific Details</h3><Details entries={additional} /></>}
+      <h3>Source and Verification</h3>
+      <Details entries={[
+        ['Source', row.document ? 'Reviewed PDF extraction' : 'Manual entry'], ['Document', row.document_name],
+        ['Verification', <Badge tone="gold">Unverified</Badge>], ['Last updated', dateLabel(row.updated_at)],
+      ]} />
+      {data.notes && <><h3>Notes</h3><p className="portal-policy-notes">{data.notes}</p></>}
+    </div>
   </Modal>;
 }
 
@@ -254,77 +259,148 @@ function CoveragePanel({ row, member, readonly, policies, onSaved }) {
   </Panel>;
 }
 
-const GROUP_LABEL = { life: 'Life Insurance', health: 'Health Insurance', general: 'General Insurance' };
+const policyFilters = { search: '', category: '', type: '', due: '' };
+const dueDateChoices = [['', 'Any due date'], ['soon', 'Next 30 days'], ['past', 'Past dates'], ['missing', 'No due date']];
+const policyPageSize = 10;
+
+function PolicyListing({ rows, clientFor, actionsFor }) {
+  const columns = [
+    ['Client', clientFor],
+    ['Category', ({ data }) => data.policy_type],
+    ['Policy Type', ({ data }) => data.plan_type || '—'],
+    ['Product / Plan Name', ({ data }) => <strong>{data.name}</strong>],
+    ['Policy Number', ({ data }) => data.number],
+    ['Insurer', ({ data }) => data.insurer],
+    ['Cover / IDV', ({ data }) => money(data.cover)],
+    ['Premium / Payment', ({ data }) => money(data.premium)],
+    ['Frequency', ({ data }) => data.frequency],
+    ['Annualised Premium', displayAnnualPremium],
+    ['Next Premium Due', ({ data }) => dateLabel(data.renewal)],
+    ['Maturity / Expiry', ({ data }) => dateLabel(data.maturity_date)],
+    ['Verification', () => <Badge tone="gold">Unverified</Badge>],
+  ];
+  const listed = rows.map((row) => ({
+    id: row.id,
+    fields: columns.map(([label, valueFor]) => [label, valueFor(row)]),
+    actions: actionsFor(row),
+  }));
+  const emptyMessage = 'No matching policies.';
+
+  return <>
+    <div className="portal-policy-desktop">
+      <Table headings={[...columns.map(([label]) => label), 'Actions']} scrollLabel="Policy listing" keepHeadings
+        rows={listed.map(({ id, fields, actions }) => [id, [...fields.map(([, value]) => value), actions]])} empty={emptyMessage} />
+    </div>
+    <div className="portal-policy-mobile portal-cards">
+      {listed.length ? listed.map(({ id, fields, actions }) => <article className="portal-account-card" key={id}>
+        <Details entries={fields} />
+        {actions}
+      </article>) : <p className="portal-empty">{emptyMessage}</p>}
+    </div>
+  </>;
+}
 
 export function PolicyPage({ rows, page, account, member, admin, readonly, coverage, onUpload, onEdit, onDelete, go, reload, nameFor, children }) {
-  const [search, setSearch] = useState('');
-  const [type, setType] = useState('All');
-  const [view, setView] = useState(null);
+  const [filters, setFilters] = useState(policyFilters);
+  const [listingPage, setListingPage] = useState(1);
+  const [viewId, setViewId] = useState(null);
+  const view = rows.find((row) => row.id === viewId);
   const group = page.startsWith('insurance-') ? page.slice(10) : null;
-  const groupRows = rows.filter((row) => !group || policyGroup(row) === group);
-  const query = search.trim().toLowerCase();
-  const selected = groupRows.filter(({ data }) => (group || type === 'All' || data.policy_type === type)
-    && [data.name, data.insurer, data.number, data.plan_type, data.policy_type].some((value) => value?.toLowerCase().includes(query)));
+  const groupRows = group ? rows.filter((row) => policyGroup(row) === group) : rows;
   const today = new Date();
-  const localDate = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
-  const nextRenewal = groupRows.map((row) => row.data.renewal).filter((date) => date && date >= localDate).sort()[0];
-  const nextMaturity = groupRows.map((row) => row.data.maturity_date).filter((date) => date && date >= localDate).sort()[0];
-  const single = add(groupRows.filter((row) => row.data.frequency === 'Single'), (row) => row.data.premium);
-  const ownerColumn = admin || account?.role === 'family';
-  const owner = (row) => nameFor?.(row) || memberName(account, row.member);
-  const action = (row) => <div className="portal-actions"><button onClick={() => setView(row)}>View</button>
+  const localDate = localDateKey(today);
+  const dueLimit = localDateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30));
+  const isDueSoon = (date) => Boolean(date && date >= localDate && date < dueLimit);
+  const clientName = (row) => nameFor?.(row)
+    || [account?.name, row.member && memberName(account, row.member)].filter(Boolean).join(' · ') || '—';
+  const query = filters.search.trim().toLowerCase();
+  const matchingRows = groupRows.filter((row) => {
+    const { data } = row;
+    if (filters.category && policyGroup(row) !== filters.category) return false;
+    if (filters.due === 'soon' && !isDueSoon(data.renewal)) return false;
+    if (filters.due === 'past' && !(data.renewal && data.renewal < localDate)) return false;
+    if (filters.due === 'missing' && data.renewal) return false;
+    return !query || [data.name, data.insurer, data.number, data.plan_type, data.policy_type, clientName(row)]
+      .some((value) => value?.toLowerCase().includes(query));
+  });
+  const selected = filters.type ? matchingRows.filter(({ data }) => data.policy_type === filters.type) : matchingRows;
+  const nextRenewal = group && selected.map((row) => row.data.renewal).filter((date) => date && date >= localDate).sort()[0];
+  const nextMaturity = group && selected.map((row) => row.data.maturity_date).filter((date) => date && date >= localDate).sort()[0];
+  const single = group && add(selected.filter((row) => row.data.frequency === 'Single'), (row) => row.data.premium);
+  const typeCounts = new Map();
+  for (const { data } of matchingRows) {
+    const type = data.policy_type;
+    typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1);
+  }
+  const policyTypes = POLICY_TYPES.filter((type) => !filters.category || policyGroup({ data: { policy_type: type } }) === filters.category);
+  const typeChips = [['', 'All Policies', matchingRows.length], ...policyTypes.map((type) => [type, type, typeCounts.get(type) ?? 0])];
+  const currentPage = Math.min(listingPage, Math.max(1, Math.ceil(selected.length / policyPageSize)));
+  const start = (currentPage - 1) * policyPageSize;
+  const displayedRows = group ? selected : selected.slice(start, start + policyPageSize);
+
+  function updateFilters(changes) {
+    setFilters((previous) => ({ ...previous, ...changes }));
+    setListingPage(1);
+  }
+
+  const filtersPanel = <Panel title="Filter Policies" action={<a className="portal-button" href="#policy-listing">View listing ↓</a>}>
+    <div className="portal-actions portal-policy-filters">
+      <Field label="Search policies" type="search" value={filters.search} onChange={(event) => updateFilters({ search: event.target.value })} />
+      {!group && <>
+        <Select label="Insurance group" choices={[[ '', 'All groups' ], ...Object.entries(POLICY_GROUP_LABELS)]}
+          value={filters.category} onChange={(event) => updateFilters({ category: event.target.value, type: '' })} />
+        <Select label="Next premium due" choices={dueDateChoices} value={filters.due}
+          onChange={(event) => updateFilters({ due: event.target.value })} />
+      </>}
+      <button type="button" disabled={!Object.values(filters).some(Boolean)} onClick={() => updateFilters(policyFilters)}>Clear filters</button>
+    </div>
+    {!group && <div className="portal-actions" role="group" aria-label="Filter by policy category">
+      {typeChips.map(([type, label, count]) => <button key={type} type="button" className="portal-policy-chip"
+        aria-pressed={filters.type === type} aria-label={label + ', ' + count + (count === 1 ? ' policy' : ' policies')}
+        onClick={() => updateFilters({ type })}>
+        {label} <Badge>{count}</Badge>
+      </button>)}
+    </div>}
+    <p role="status">{selected.length} of {groupRows.length} policies</p>
+  </Panel>;
+
+  const action = (row) => <div className="portal-actions"><button onClick={() => setViewId(row.id)}>View</button>
     {onEdit && <button onClick={() => onEdit(row)}>Edit</button>}
     {onDelete && <button className="portal-danger" onClick={() => onDelete(row)}>Delete</button>}</div>;
 
   return <>
-    <Heading label={admin ? undefined : 'Client Portal'}
-      title={admin ? 'Insurance Policies' : group ? GROUP_LABEL[group] : 'Insurance Policy Analysis'}
+    <Heading label={admin ? 'Administration' : 'Client Portal'}
+      title={group ? POLICY_GROUP_LABELS[group] : admin ? 'Insurance Policies' : 'Insurance Policy Analysis'}
       description="Policy coverage, recurring premiums, and renewal dates.">
       {group && !admin && <button onClick={() => go('insurance')}>← All Policies</button>}
       {onEdit && <button className="portal-primary" onClick={() => onEdit(null)}>＋ Add Insurance Policy</button>}
       {onUpload && <button onClick={onUpload}>⇧ Upload Policy PDF</button>}
     </Heading>
-    {admin && <nav className="portal-policy-nav" aria-label="Policy categories">
-      <NavLink to={ADMIN_PATH + '/policies'} end>All policies</NavLink>
-      {Object.entries(GROUP_LABEL).map(([id, label]) => (
-        <NavLink key={id} to={ADMIN_PATH + '/insurance-' + id} end>{label}</NavLink>
-      ))}
-    </nav>}
     {children}
     {group ? <>
       <Metrics items={[
-        [group === 'life' ? 'Life / ULIP Policies' : GROUP_LABEL[group] + ' Policies', groupRows.length],
-        [group === 'general' ? 'Coverage / IDV' : 'Stated Cover', money(add(groupRows, (row) => row.data.cover))],
-        ['Annualised Premium', money(add(groupRows, annualPremium)), 'Recurring premiums only'],
+        [group === 'life' ? 'Life / ULIP Policies' : POLICY_GROUP_LABELS[group] + ' Policies', selected.length],
+        [group === 'general' ? 'Coverage / IDV' : 'Stated Cover', money(add(selected, (row) => row.data.cover))],
+        ['Annualised Premium', money(add(selected, annualPremium)), 'Recurring premiums only'],
         ['Upcoming Renewal', dateLabel(nextRenewal)],
       ]} />
-      <div className="portal-grid">
-        <Bars title="Stated cover comparison" rows={groupRows.map((row) => [row.data.name, row.data.cover])} />
-        <Bars title="Annual premium comparison" rows={groupRows.filter((row) => annualPremium(row) > 0).map((row) => [row.data.name, annualPremium(row)])} />
+      {filtersPanel}
+      <div className="portal-grid portal-policy-comparisons">
+        <Bars title="Stated cover comparison" rows={selected.map((row) => [row.data.name, row.data.cover])} />
+        <Bars title="Annual premium comparison" rows={selected.filter((row) => annualPremium(row) > 0).map((row) => [row.data.name, annualPremium(row)])} />
       </div>
       <Panel title="Policy Quick Facts"><Details entries={[[ 'Nearest maturity', dateLabel(nextMaturity) ],
-        ['Single premiums', money(single)], ['Categories represented', new Set(groupRows.map((row) => row.data.policy_type)).size]]} /></Panel>
-    </> : <div className="portal-cards">{Object.entries(GROUP_LABEL).map(([id, label]) => {
-      const subset = rows.filter((row) => policyGroup(row) === id);
-      return <article className="portal-account-card" key={id}><h3>{label}</h3><p>{subset.length} policies · {money(add(subset, annualPremium))} annual premium</p>
-        {!admin && <button onClick={() => go('insurance-' + id)}>Explore {label} →</button>}</article>;
-    })}</div>}
-    <Panel title="Policy Listing">
-      <div className="portal-actions"><Field label="Search policies" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
-        {!group && <Select label="Policy type" choices={options(['All', ...POLICY_TYPES])} value={type} onChange={(event) => setType(event.target.value)} />}</div>
-      <div className="portal-policy-desktop"><Table headings={[...(ownerColumn ? ['Owner'] : []), 'Policy', 'Type', 'Stated cover', 'Premium', 'Annual premium', 'Renewal', 'Actions']}
-        rows={selected.map((row) => [row.id, [
-          ...(ownerColumn ? [owner(row)] : []), <><strong>{row.data.name}</strong><small>{row.data.insurer} · {row.data.number}</small></>,
-          row.data.policy_type, money(row.data.cover), money(row.data.premium) + ' · ' + row.data.frequency,
-          money(annualPremium(row)), dateLabel(row.data.renewal), action(row),
-        ]])} empty="No matching policies." /></div>
-      <div className="portal-cards portal-policy-mobile">{selected.map((row) => <article key={row.id} className="portal-account-card">
-        <strong>{row.data.name}</strong><small>{row.data.insurer} · {row.data.policy_type}{ownerColumn ? ' · ' + owner(row) : ''}</small>
-        <p>{money(row.data.cover)} stated cover · {money(annualPremium(row))} annual premium</p>{action(row)}
-      </article>)}</div>
+        ['Single premiums', money(single)], ['Categories represented', new Set(selected.map((row) => row.data.policy_type)).size]]} /></Panel>
+    </> : <PolicyOverview rows={selected} dueSoonCount={selected.filter(({ data }) => isDueSoon(data.renewal)).length}
+      activeGroup={filters.category || (filters.type ? policyGroup({ data: { policy_type: filters.type } }) : null)}>
+      {filtersPanel}
+    </PolicyOverview>}
+    <Panel id="policy-listing" title="Policy Listing">
+      <PolicyListing rows={displayedRows} clientFor={clientName} actionsFor={action} />
+      {!group && <Pager page={currentPage} setPage={setListingPage} total={selected.length} size={policyPageSize} />}
     </Panel>
     {!admin && (!group || group === 'life') && (account.role !== 'family' || member) && <CoveragePanel
       key={member || 'individual'} row={coverage} member={member} readonly={readonly} policies={rows} onSaved={reload} />}
-    {view && <PolicyDetails row={view} account={account} onClose={() => setView(null)} />}
+    {view && <PolicyDetails row={view} client={clientName(view)} onClose={() => setViewId(null)} />}
   </>;
 }

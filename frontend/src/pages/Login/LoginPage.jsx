@@ -23,9 +23,12 @@ const SIGN_IN_ROLES = [
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const selected = SIGN_IN_ROLES.find(([id]) => id === searchParams.get('role')) ?? SIGN_IN_ROLES[0];
-  const [role, label] = selected;
+  const [searchParams] = useSearchParams();
+  // Client and family links (/login?role=client|family) open only their own form; /login is the admin page with every tab.
+  const lockedRole = ['client', 'family'].includes(searchParams.get('role')) ? searchParams.get('role') : null;
+  const [tab, setTab] = useState('admin');
+  const role = lockedRole ?? tab;
+  const label = SIGN_IN_ROLES.find(([id]) => id === role)[1];
   const emailOnly = role === 'admin';
   const [form, setForm] = useState({ email: '', password: '', remember: false });
   const [errors, setErrors] = useState({});
@@ -68,7 +71,7 @@ export default function LoginPage() {
     setErrors({});
     setServerError('');
     setForm((previous) => ({ ...previous, email: '', password: '' }));
-    setSearchParams(next === 'admin' ? {} : { role: next }, { replace: true });
+    setTab(next);
   }
 
   return (
@@ -100,14 +103,14 @@ export default function LoginPage() {
         <form className="login__form" onSubmit={handleSubmit} noValidate>
           <span className="login__eyebrow">{label} sign in</span>
           <h2>Welcome back</h2>
-          <p className="login__sub">Choose your workspace and sign in.</p>
+          <p className="login__sub">{lockedRole ? `Sign in to your ${label} account.` : 'Choose your workspace and sign in.'}</p>
 
-          <div className="login__roles" role="group" aria-label="Workspace">
+          {!lockedRole && <div className="login__roles" role="group" aria-label="Workspace">
             {SIGN_IN_ROLES.map(([id, name]) => (
               <button key={id} type="button" aria-pressed={role === id} disabled={loading}
                 onClick={() => selectRole(id)}>{name}</button>
             ))}
-          </div>
+          </div>}
 
           {serverError && <div className="login__alert" role="alert">{serverError}</div>}
 

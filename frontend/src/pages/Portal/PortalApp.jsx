@@ -17,8 +17,11 @@ function Sidebar({ account, base, page, nav, open, onClose, onLogout }) {
     <nav aria-label="Portal navigation">{nav.map(([id, label, icon, children]) => {
       const isOpen = expanded[id] ?? true;
       const target = base + '/' + id;
+      // When one of its sub-pages is open, the sub-page carries the highlight unless the group is collapsed.
+      const childActive = children?.some(([child]) => child === page);
+      const parentActive = childActive ? !isOpen : page === id;
       return <div key={id}>
-        <div className="portal-nav-row"><Link to={target} onClick={onClose} aria-current={page === id ? 'page' : undefined}>
+        <div className="portal-nav-row"><Link to={target} onClick={onClose} aria-current={parentActive ? 'page' : undefined}>
           <span aria-hidden="true">{icon}</span>{label}
         </Link>{children && <button aria-expanded={isOpen} aria-label={'Toggle ' + label}
           onClick={() => setExpanded({ ...expanded, [id]: !isOpen })}>⌄</button>}</div>
@@ -55,8 +58,12 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
   const categoryOptions = clientMode ? module === 'investment' : currentPage === 'masters';
   // The member directory and investment assignment form need the household's records.
   const resourceMember = ['members', 'investment'].includes(module) ? null : member;
-  const dataKey = clientMode ? [base, module, resourceMember].join(':') : base;
+  const view = [base, module].join(':');
+  const dataKey = clientMode ? [view, resourceMember].join(':') : base;
   const showWorkspace = workspace?.key === dataKey && (!admin || accountsReady);
+  // Switching family member keeps the current page on screen (dimmed) until that member's data arrives.
+  const refreshing = clientMode && !showWorkspace && !error && workspace?.view === view && (!admin || accountsReady);
+  const displayed = showWorkspace || refreshing;
 
   useEffect(() => {
     if (!admin) return;
@@ -81,12 +88,12 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
       categoryOptions ? portalRequest('categories/', { params: preview ? { preview: previewId } : undefined }) : [],
     ]).then(([results, master]) => {
       if (active) {
-        setWorkspace({ key: dataKey, ...results });
+        setWorkspace({ ...results, key: dataKey, view, scopeMember: resourceMember });
         setCategories(master);
       }
     }).catch((failure) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [categoryOptions, clientMode, dataKey, resourceMember, module, preview, previewId, version]);
+  }, [categoryOptions, clientMode, dataKey, view, resourceMember, module, preview, previewId, version]);
 
   useEffect(() => {
     if (!mobile) return;
@@ -107,7 +114,7 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
   }
   if (currentPage && currentPage !== page) return <Navigate to={base + '/' + currentPage} replace />;
 
-  const account = clientMode ? (showWorkspace ? workspace.account : target) : null;
+  const account = clientMode ? (displayed ? workspace.account : target) : null;
   const content = <>
       {preview && <Panel><div className="portal-panel-heading portal-preview"><strong>Read-only preview · {target.name}</strong>
         <Link className="portal-button" to={ADMIN_PATH}>Back to administration</Link></div>
@@ -122,9 +129,11 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
       </Panel>}
       <ErrorText message={error} />
       {!currentPage && <Panel title="No modules available"><p>Ask your portal administrator to enable access.</p></Panel>}
-      {currentPage && !showWorkspace && !error && <p role="status">Loading workspace…</p>}
-      {currentPage && showWorkspace && (clientMode ? <ClientWorkspace page={currentPage} account={account}
-        member={member} setMember={setMember} workspace={workspace} categories={categories} reload={reload} go={go} readonly={preview} />
+      {currentPage && !displayed && !error && <p role="status">Loading workspace…</p>}
+      {currentPage && displayed && (clientMode ? <div className={'portal-workspace' + (refreshing ? ' is-refreshing' : '')} aria-busy={refreshing}>
+        <ClientWorkspace page={currentPage} account={account} member={refreshing ? workspace.scopeMember : member}
+          selectedMember={member} setMember={setMember} workspace={workspace} categories={categories} reload={reload} go={go} readonly={preview} />
+      </div>
         : <AdminWorkspace page={currentPage} accounts={accounts} selected={selected} setSelected={setSelected}
           workspace={workspace} categories={categories} reload={reload} go={go} />)}
   </>;

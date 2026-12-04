@@ -24,6 +24,7 @@ urlpatterns = [
     path('records/<str:kind>/', RecordView.as_view()),
     path('records/<str:kind>/<int:record_id>/', RecordView.as_view()),
     path('records/goal/<int:record_id>/investments/<int:investment_id>/', GoalAssignmentView.as_view()),
+    path('accounts/<int:account_id>/records/goal/<int:record_id>/investments/<int:investment_id>/', GoalAssignmentView.as_view()),
     path('accounts/<int:account_id>/records/<str:kind>/', RecordView.as_view()),
     path('accounts/<int:account_id>/records/<str:kind>/<int:record_id>/', RecordView.as_view()),
     path('imports/<str:kind>/', ImportView.as_view()),

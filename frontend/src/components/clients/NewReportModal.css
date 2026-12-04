@@ -1,0 +1,38 @@
+.report-dialog {
+  width: min(540px, calc(100% - 32px)); max-height: 94dvh; margin: auto; padding: 0;
+  border: 0; border-radius: 18px; background: white; color: var(--color-blue);
+}
+.report-dialog::backdrop { background: #0b1f3d8c; }
+.report-dialog__head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  padding: 22px 24px; background: var(--color-blue); color: white;
+}
+.report-dialog__head p { margin: 0 0 6px; color: var(--color-yellow); font-size: 11px; font-weight: 700; letter-spacing: .14em; }
+.report-dialog__head h2 { margin: 0; font-size: 24px; }
+.report-dialog__close {
+  width: 36px; height: 36px; flex: none; display: grid; place-items: center;
+  border: 0; border-radius: 9px; background: #ffffff20; color: white; cursor: pointer;
+}
+.report-dialog__body { display: grid; gap: 14px; padding: 22px 24px; }
+.report-dialog__body p { margin: 0; font-size: 14px; }
+.report-dialog__field { display: grid; gap: 6px; font-size: 14px; font-weight: 650; }
+.report-dialog__field select {
+  width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px;
+  border: 1px solid #e4dcc8; border-radius: 9px; background: #fdfbf5;
+  color: var(--color-blue); font: inherit; font-weight: 400;
+}
+.report-dialog__owner {
+  display: grid; gap: 3px; padding: 12px; border: 1px solid #e4dcc8; border-radius: 9px;
+  background: #fdfbf5; overflow-wrap: anywhere;
+}
+.report-dialog__owner small, .report-dialog__owner span { color: var(--color-gray); font-size: 12px; }
+.report-dialog__error { color: var(--color-error); }
+.report-dialog__foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px 24px; border-top: 1px solid #eee6d3; }
+.report-dialog__foot button {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 8px 14px;
+  border: 1px solid #e4dcc8; border-radius: 9px; background: white; color: var(--color-blue);
+  font: inherit; font-size: 14px; font-weight: 650; cursor: pointer;
+}
+.report-dialog__foot button[type="submit"] { background: var(--color-blue); color: white; border-color: var(--color-blue); }
+.report-dialog button:disabled { opacity: .55; cursor: default; }
+.report-dialog :is(button, select):focus-visible { outline: 2px solid var(--color-yellow); outline-offset: 2px; }

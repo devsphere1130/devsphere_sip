@@ -1,7 +1,10 @@
 from django.db import models
 
 
-MODULES = ('dashboard', 'mutual', 'insurance', 'upload', 'reports', 'investment')
+MODULES = (
+    'dashboard', 'mutual', 'insurance', 'upload', 'reports', 'investment',
+    'investment_dashboard', 'investment_management', 'investment_goals',
+)
 
 
 class PortalAccount(models.Model):
