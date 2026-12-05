@@ -2,7 +2,10 @@ from django.urls import path
 
 from .authentication import PortalLogin, PortalRefresh
 from .masters import CategoryBackup, CategoryView
-from .views import AccountDetail, AccountList, GoalAssignmentView, ImportView, MemberView, RecordView, SessionView, WorkspaceView
+from .views import (
+    AccountDetail, AccountList, ExtractionQualityView, ExtractionView, FileItemView, FileView, GoalAssignmentView, ImportView, MemberView, RecordView,
+    SessionView, WorkspaceView,
+)
 from .valuations import HoldingValuations
 
 
@@ -27,6 +30,13 @@ urlpatterns = [
     path('accounts/<int:account_id>/records/goal/<int:record_id>/investments/<int:investment_id>/', GoalAssignmentView.as_view()),
     path('accounts/<int:account_id>/records/<str:kind>/', RecordView.as_view()),
     path('accounts/<int:account_id>/records/<str:kind>/<int:record_id>/', RecordView.as_view()),
+    path('files/', FileView.as_view()),
+    path('files/<int:file_id>/', FileItemView.as_view()),
+    path('accounts/<int:account_id>/files/', FileView.as_view()),
+    path('accounts/<int:account_id>/files/<int:file_id>/', FileItemView.as_view()),
+    path('extractions/', ExtractionView.as_view()),
+    path('extraction-quality/', ExtractionQualityView.as_view()),
+    path('accounts/<int:account_id>/extractions/', ExtractionView.as_view()),
     path('imports/<str:kind>/', ImportView.as_view()),
     path('accounts/<int:account_id>/imports/<str:kind>/', ImportView.as_view()),
 ]

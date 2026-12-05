@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "benchmark:extraction": "node src/pages/Portal/benchmarks/runExtractionBenchmark.js"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
@@ -25,7 +27,8 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^5.4.11"
+    "vite": "^5.4.11",
+    "vitest": "2.1.9"
   },
   "allowScripts": {
     "esbuild@0.21.5": true

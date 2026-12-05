@@ -1,0 +1,27 @@
+{
+  "ground_truth_version": 1,
+  "review_status": "human-reviewed",
+  "reviewer_alias": "REPLACE_WITH_REVIEWER_ALIAS",
+  "reviewed_on": "YYYY-MM-DD",
+  "anonymization_confirmed": false,
+  "documents": [
+    {
+      "id": "cas-provider-01",
+      "sha256": "COPY_MATCHING_SHA256_FROM_MANIFEST",
+      "document_type": "MF_CAS",
+      "expected_review": false,
+      "duplicate_detected": false,
+      "unsupported": false,
+      "identifier_field": "folio",
+      "missing_fields": [],
+      "records": [
+        {
+          "identifier": "REPLACE_WITH_REDACTED_OR_TOKENIZED_IDENTIFIER",
+          "source_pages": [2],
+          "fields": { "folio": "REPLACE", "isin": "REPLACE", "units": 0, "statement_nav": 0 },
+          "evidence_fields": ["folio", "isin", "units", "statement_nav"]
+        }
+      ]
+    }
+  ]
+}

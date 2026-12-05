@@ -34,6 +34,7 @@ export const ADMIN_INVESTMENT_PAGES = [
 
 export const ADMIN_NAV = [
   ['dashboard', 'Dashboard', '▦'], ['clients', 'Individual Clients', '♙'],
+  ['extraction-quality', 'Extraction Quality', '◉'],
   ['families', 'Family Accounts', '♧'], ['permissions', 'Module Permissions', '⚿'],
   ['documents', 'Uploaded Documents', '▤'], ['funds', 'All MF Holdings', '↗'],
   ['investments-dashboard', 'Investment Portfolio', '◈', ADMIN_INVESTMENT_PAGES], ['masters', 'Masters', '⚙'],

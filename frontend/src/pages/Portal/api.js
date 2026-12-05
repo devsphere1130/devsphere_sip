@@ -33,11 +33,11 @@ function errorText(data) {
 let pendingRefresh;
 let pendingAdvisorRefresh;
 
-export async function portalRequest(url, { method = 'GET', data, params, publicRequest = false } = {}) {
+export async function portalRequest(url, { method = 'GET', data, params, publicRequest = false, responseType } = {}) {
   const session = publicRequest ? null : storedSession();
   const advisorToken = !publicRequest && !session ? getAccessToken() : null;
   const request = (access) => http.request({
-    url, method, data, params, headers: access ? { Authorization: 'Bearer ' + access } : {},
+    url, method, data, params, responseType, headers: access ? { Authorization: 'Bearer ' + access } : {},
   });
   try {
     return (await request(session?.tokens.access ?? advisorToken)).data;

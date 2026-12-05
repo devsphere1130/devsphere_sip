@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { portalRequest } from './api.js';
 import { AccountTypeBadge, Badge, ErrorText, Field, Modal, PasswordInput, Select, Table } from './components.jsx';
 import { Details, HoldingTable } from './Portfolio.jsx';
+import { agreesWithSelection } from './documentType.js';
+import { INVESTMENT_DETAILS, POLICY_DETAILS, SCHEMAS } from './recordSchemas.js';
+import { currentAmount, valuationFields, valuationMoney } from './valuation.js';
 import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup } from './data.js';
 
 const purchaseDate = 'Purchase date';
@@ -11,7 +14,7 @@ const maxDate = '9999-12-31';
 const investmentFields = [
   ['name', 'Investment / Product Name', 'text', true], ['institution', 'Financial institution / AMC / Bank'],
   ['reference', 'Account reference'], ['investment_date', 'Investment date', 'date'],
-  ['invested', 'Invested amount (₹)', 'number'], ['value', 'Current value (₹)', 'number'],
+  ['invested', 'Invested amount (₹)', 'number'], ['value', 'Recorded statement value (₹)', 'number'],
   ['maturity_date', 'Maturity date', 'date'],
 ];
 
@@ -28,37 +31,39 @@ const goalFields = [
   ['target_date', 'Target Date', 'date'], ['status', 'Status', GOAL_STATUSES, true],
 ];
 
-const investmentExtras = {
-  'Mutual Funds': ['Scheme name', 'AMC name', 'Folio number', 'Scheme category', 'Units', 'Purchase NAV', 'Current NAV'],
-  'Fixed Deposit (FD)': ['FD reference number', 'Principal amount', 'Interest rate (%)', 'Start date', 'Interest payout frequency', 'Maturity amount'],
-  'Kisan Vikas Patra (KVP)': ['Certificate number', 'Post office', 'Purchase amount', purchaseDate, 'Maturity amount'],
-  'Public Provident Fund (PPF)': ['PPF account reference', 'Account opening date', 'Financial year', 'Total deposits', 'Current balance', 'Interest rate (%)', 'Interest rate effective date'],
-  'Pension Schemes': ['Pension scheme name', 'PRAN / Account reference', 'Contribution amount', 'Contribution frequency', 'Total contributions', 'Expected retirement date'],
-};
-
-const policyExtras = {
-  Life: ['Nominee details', 'Death benefit (₹)', 'Riders', 'Policy term (years)'],
-  Health: ['Health plan type', 'Insured members', 'Room rent limit', 'Co-payment (%)', 'Deductible (₹)', 'Waiting period'],
-  ULIP: ['ULIP fund name', 'Fund units', 'Current NAV (₹)', 'NAV date'],
-  'Personal Accident': ['Accidental death benefit (₹)', 'Permanent total disability benefit (₹)', 'Permanent partial disability benefit (₹)', 'Temporary total disability (₹)', 'Nominee details'],
-};
+// Detail fields per policy type and investment category come from the shared schemas.
+const investmentExtras = INVESTMENT_DETAILS;
+const policyExtras = POLICY_DETAILS;
 
 const kindNames = { holding: 'Mutual Fund CAS', policy: 'Insurance Policy', investment: 'Investment', goal: 'Financial Goal' };
 const policyPageForType = (type) => 'insurance-' + policyGroup({ data: { policy_type: type } });
 
-function DataFields({ fields, values, prefix = '' }) {
-  return <div className="portal-grid">{fields.map(([key, label, type = 'text', required]) => Array.isArray(type)
+// optional: no field is required (an extracted record the user has not ticked must not block the form).
+function DataFields({ fields, values, prefix = '', optional = false }) {
+  return <div className="portal-grid">{fields.map(([key, label, type = 'text', mandatory]) => { const required = mandatory && !optional; return Array.isArray(type)
     ? <Select key={key} name={prefix + key} label={label} choices={[['', 'Select…'], ...options(type)]}
       defaultValue={values[key] ?? ''} required={required} />
     : <Field key={key} name={prefix + key} label={label} defaultValue={values[key] ?? ''} required={required}
       type={type} maxLength={type === 'text' ? 250 : undefined}
       min={type === 'date' ? minDate : type === 'number' ? (key === 'target' ? '0.01' : 0) : undefined}
       max={type === 'date' ? maxDate : undefined}
-      step={type === 'number' ? 'any' : undefined} />)}</div>;
+      step={type === 'number' ? 'any' : undefined} />; })}</div>;
 }
 
 function readFields(form, fields, prefix = '') {
   return Object.fromEntries(fields.map(([key, , type]) => [key, fieldValue(form.get(prefix + key) ?? '', type)]));
+}
+
+// Details are stored as strings. In particular, an empty date must stay an empty string rather than the null
+// used by core date fields, because the backend's versioned detail map is intentionally text-only.
+function readDetailFields(form, fields, prefix = '') {
+  return Object.fromEntries(Object.entries(readFields(form, fields, prefix)).map(([key, value]) => [key, value ?? '']));
+}
+
+function reviewDetailFields(kind, values, categoryName) {
+  const configured = kind === 'policy' ? (POLICY_DETAILS[values.policy_type] ?? []) : (INVESTMENT_DETAILS[categoryName] ?? []);
+  return [...new Set([...configured, ...Object.keys(values.details ?? {})])]
+    .map((name) => [name, name, isDateDetail(name) ? 'date' : 'text']);
 }
 
 function isCalendarDate(value) {
@@ -118,7 +123,7 @@ function GoalAssignments({ investments, row, member, account, selected, setSelec
       return [item.id, [
         <input type="checkbox" aria-label={'Assign ' + item.data.name} checked={assigned} disabled={otherGoal || otherMember}
           onChange={() => setSelected(assigned ? selected.filter((id) => id !== item.id) : [...selected, item.id])} />,
-        <>{item.data.name}<small>{memberName(account, item.member)}</small></>, money(item.data.value),
+        <>{item.data.name}<small>{memberName(account, item.member)}</small></>, valuationMoney(currentAmount(item)),
         <Badge tone={otherGoal || otherMember ? 'gold' : ''}>{otherGoal ? 'Already Assigned' : otherMember ? 'Other Member' : assigned ? 'Assigned Here' : 'Available'}</Badge>,
       ]];
     })} empty="No investment records are available." /></fieldset>;
@@ -143,9 +148,13 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
   const extraNames = kind === 'policy' && policyType ? (policyExtras[policyType] ?? ['Insured persons / details', 'Additional coverage notes'])
     : kind === 'investment' ? (investmentExtras[categoryName] ?? []) : [];
   const details = values.details ?? {};
-  const extra = [...new Set([...extraNames, ...Object.keys(details)])].map((name) => [
-    name, name, isDateDetail(name) ? 'date' : 'text',
-  ]);
+  const terms = new Map(valuationFields(kind, categoryName, policyType));
+  const extra = [...new Set([...extraNames, ...terms.keys(), ...Object.keys(details)])].map((name) => {
+    const choices = terms.get(name);
+    const options = choices && [...new Set([...choices, details[name]].filter(Boolean))];
+    return [name, name, options ?? (isDateDetail(name) ? 'date' : 'text')];
+  });
+  const showLedger = kind === 'investment' && categoryName === 'Public Provident Fund (PPF)';
   const detailValues = { ...details };
   const legacyDates = {};
   extra.filter(([, , type]) => type === 'date').forEach(([name]) => {
@@ -169,9 +178,11 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
     const data = { ...readFields(form, fields), notes: form.get('notes') };
     if (kind === 'policy') data.policy_type = policyType;
     if (extra.length) {
-      data.details = readFields(form, extra, 'detail:');
-      Object.entries(legacyDates).forEach(([name, value]) => { data.details[name] ??= value; });
+      data.details = readDetailFields(form, extra, 'detail:');
+      Object.entries(legacyDates).forEach(([name, value]) => { if (!data.details[name]) data.details[name] = value; });
+      data.details = Object.fromEntries(Object.entries(data.details).filter(([, value]) => value !== ''));
     }
+    if (showLedger) data.ppf_transactions = form.get('ppf_transactions');
     setError('');
     setBusy(true);
     try {
@@ -203,6 +214,10 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
         <DataFields fields={extra} values={detailValues} prefix="detail:" />
         {Object.entries(legacyDates).map(([name, value]) => <small key={name}>{name} was saved as {value}. Select a date to replace it.</small>)}
       </fieldset>}
+      {showLedger && <Field label="PPF statement transactions">
+        <textarea name="ppf_transactions" rows={4} maxLength={40000} defaultValue={values.ppf_transactions || ''} />
+        <small>Enter one line per transaction in date order. Use YYYY-MM-DD, contribution / withdrawal / interest, and an amount without grouping commas. Use the complete ledger from the opening balance through the month-end statement.</small>
+      </Field>}
       <Field label="Notes"><textarea name="notes" rows={3} defaultValue={values.notes || ''} maxLength={2000} /></Field>
       {kind === 'goal' && <GoalAssignments investments={investments} row={row} member={member} account={account}
         selected={selected} setSelected={setSelected} />}
@@ -211,6 +226,61 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
         <button type="button" onClick={onClose} disabled={busy}>Cancel</button></div>
     </form>
   </Modal>;
+}
+
+// Advisory notes from extraction: the suggested document type and any validation findings. Nothing here blocks
+// or changes the import; the user's selection and the reviewed fields decide what is saved.
+function ExtractionNotes({ draft, kind, categoryName }) {
+  const { suggestion, validation } = draft;
+  if (!suggestion) return null;
+  const agrees = agreesWithSelection(suggestion, kind, categoryName);
+  const findings = [...(validation?.errors ?? []), ...(validation?.warnings ?? [])];
+  return <div className="portal-extraction-notes">
+    <small>
+      {suggestion.status === 'SUGGESTED' ? `Looks like: ${suggestion.label} (suggestion only).`
+        : suggestion.status === 'NEEDS_REVIEW' ? `Document type unclear: could be ${suggestion.candidates.map((item) => item.label).join(' or ')}.`
+          : 'Document type not recognised.'}
+      {agrees === false && ' This differs from the upload type you chose; check you picked the right document.'}
+    </small>
+    {findings.length > 0 && <details><summary>{findings.length} check{findings.length === 1 ? '' : 's'} to review</summary>
+      <ul>{findings.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
+  </div>;
+}
+
+// One extracted policy or investment: status, pages, issues, editable fields, extracted details and evidence.
+function RecordReview({ index, values, fields, kind, categoryName, done, busy, match, approved, onApprove }) {
+  const needsReview = values.status === 'NEEDS_REVIEW';
+  const detailFields = reviewDetailFields(kind, values, categoryName);
+  return <fieldset className="portal-record-review" disabled={done || busy}>
+    <legend>{index + 1}. {values.name || values.number || values.reference || 'Review record'}</legend>
+    <div className="portal-record-status">
+      <Badge tone={done || !needsReview ? 'green' : 'red'}>{done ? 'Imported' : needsReview ? 'Needs review' : 'Ready'}</Badge>
+      {values.schema && <small>{SCHEMAS[values.schema]?.label}</small>}
+      <small>{values.source_pages?.length ? 'Pages ' + values.source_pages.join(', ') : 'Page not available'}</small>
+    </div>
+    {values.issues?.length > 0 && <ul className="portal-record-issues">{values.issues.map((issue, item) => <li key={item}>{issue}</li>)}</ul>}
+    {match && <p className="portal-record-match">Already in the portfolio as {match.data.name}. Importing updates that record; its earlier values are kept in its history.</p>}
+    <DataFields fields={fields} values={values} prefix={index + ':'} optional={!approved} />
+    {detailFields.length > 0 && <div className="portal-record-details"><strong>Category-specific details</strong>
+      <DataFields fields={detailFields} values={values.details ?? {}} prefix={index + ':detail:'} optional />
+    </div>}
+    {values.evidence && <details><summary>Evidence ({Object.keys(values.evidence).length} fields)</summary>
+      <ul className="portal-record-evidence">{Object.entries(values.evidence).map(([field, item]) => <li key={field}>
+        <strong>{field.replace('details.', '')}</strong>: {String(item.value)} · {item.page ? 'page ' + item.page : 'page not available'}
+        {item.text ? ' · “' + item.text + '”' : ''} <small>({item.source})</small></li>)}</ul></details>}
+    {!done && <label className="portal-check"><input type="checkbox" checked={approved} onChange={(event) => onApprove(event.target.checked)} />
+      {needsReview ? 'I checked this record against the PDF. Import it.' : 'Import this record.'}</label>}
+  </fieldset>;
+}
+
+// Scheme-level view of the folio-level rows. For reading only: each folio is still imported as its own holding.
+function SchemeSummary({ schemes, folios }) {
+  return <details><summary>By scheme: {schemes.length} scheme{schemes.length === 1 ? '' : 's'} across {folios} folio{folios === 1 ? '' : 's'}</summary>
+    <Table headings={['Scheme', 'Folios', 'Total units', 'Statement NAV']} rows={schemes.map((scheme) => [scheme.isin || scheme.name, [
+      <>{scheme.name}{scheme.needs_review && <Badge tone="red">Needs review</Badge>}<small>{scheme.isin}</small></>,
+      scheme.folios.length, scheme.units.toLocaleString('en-IN', { maximumFractionDigits: 6 }), scheme.statement_nav ?? 'Pending',
+    ]])} />
+  </details>;
 }
 
 export function UploadForm({ kind, account, initialMember, categories: initialCategories, prefix, onClose, onSaved }) {
@@ -232,10 +302,57 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   const fields = kind === 'policy' ? [['policy_type', 'Policy Category', POLICY_TYPES, true], ...policyFields] : investmentFields;
   const canExtract = Boolean(file && (kind !== 'investment' || (category && !master.loading && !master.error))
     && (account.role !== 'family' || member));
+  const [storageOn, setStorageOn] = useState(false);
+  const [keepCopy, setKeepCopy] = useState(false);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
+  const flagged = holding ? (draft?.rows ?? []).filter((row) => row.status === 'NEEDS_REVIEW').length : 0;
+  // Policies and investments are approved record by record; imported ones lock while the rest stay open.
+  const [approved, setApproved] = useState({});
+  const [imported, setImported] = useState(() => new Set());
+  const [existing, setExisting] = useState([]);
+  const [lastResult, setLastResult] = useState(null);
+  const [storedFile, setStoredFile] = useState(null);
+  const [notice, setNotice] = useState('');
+  const selectedCount = (draft?.rows ?? []).filter((_, index) => approved[index] && !imported.has(index)).length;
+  const finish = () => onSaved({ ...lastResult, member, name: file?.name });
+
+  useEffect(() => {
+    if (holding || !draft?.rows.length) return undefined;
+    let active = true;
+    portalRequest(prefix + 'workspace/', { params: { module: kind === 'policy' ? 'insurance' : 'investment', member: member || undefined } })
+      .then((workspace) => { if (active) setExisting(workspace.records.filter((record) => record.kind === kind)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [draft?.fingerprint, member, holding, kind, prefix]);
+
+  const sameId = (a, b) => Boolean(a) && String(a).replace(/[^0-9A-Za-z]/g, '').toUpperCase() === String(b ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  const matchFor = (row) => existing.find((record) => (kind === 'policy' ? sameId(row.number, record.data.number)
+    : sameId(row.reference, record.data.reference) && record.category === (Number(category) || null)));
 
   useEffect(() => {
     if (passwordOpen && !busy && !draft) passwordInput.current?.focus();
   }, [passwordOpen, busy, draft]);
+
+  useEffect(() => {
+    let active = true;
+    portalRequest('session/').then((session) => { if (active) setStorageOn(Boolean(session.document_storage)); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  // Every attempt is recorded, including failures; a failed record never creates holdings or investments.
+  async function recordAttempt(status, { result, failureReason = '' } = {}) {
+    try {
+      const saved = await portalRequest(prefix + 'extractions/', { method: 'POST', data: {
+        kind, status, member, category: Number(category) || null, file_name: file.name,
+        fingerprint: result?.fingerprint ?? '', extraction: result?.extraction,
+        schema_version: result?.candidate?.schema_version, candidate: result?.candidate ?? {},
+        failure_reason: failureReason.slice(0, 300),
+      } });
+      return saved.id;
+    } catch {
+      return null; // Recording is best effort; it must not block the user's own review.
+    }
+  }
 
   async function extract(event, forceScan = false) {
     event.preventDefault();
@@ -251,14 +368,24 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
         forceScan, onScan: (page, total) => setProgress('Scanning page ' + page + ' of ' + total + '…'),
       });
       setDraft(result);
+      setReviewConfirmed(false);
+      setApproved(Object.fromEntries(result.rows.map((row, index) => [index, !holding && row.status === 'OK'])));
+      setImported(new Set());
+      setNotice('');
       setPasswordOpen(false);
       if (result.emptyReason) setError(result.emptyReason);
+      const status = !result.rows.length ? (result.suggestion?.status === 'UNKNOWN' ? 'unsupported' : 'failed')
+        : result.rows.some((row) => row.status === 'NEEDS_REVIEW') || result.validation?.errors.length ? 'needs_review' : 'extracted';
+      const attemptId = await recordAttempt(status, { result, failureReason: result.emptyReason ?? '' });
+      setDraft((current) => (current === result ? { ...result, attemptId } : current));
     } catch (failure) {
       if (failure.name === 'PasswordException') {
         setPasswordOpen(true);
         setError(password ? 'That password did not open the PDF. Try again.' : 'This PDF is password-protected. Enter its opening password.');
+        recordAttempt('password_required', { failureReason: password ? 'Incorrect password.' : 'Password required.' });
       } else {
         setError(failure.message);
+        recordAttempt('failed', { failureReason: failure.message });
       }
     } finally {
       setBusy(false);
@@ -272,17 +399,67 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     setBusy(true);
     setError('');
     const form = new FormData(event.currentTarget);
-    const rows = holding ? draft.rows.map((row) => ({
+    if (flagged && !reviewConfirmed) {
+      setBusy(false);
+      setError('Check the rows marked Needs review against the statement, then tick the confirmation box.');
+      return;
+    }
+    // Evidence, issues and status stay in the extraction record; only reviewed values are imported.
+    const rows = holding ? draft.rows.map(({ status: rowStatus, issues, evidence, source, ...row }) => ({
       ...row, name: row.name.trim(), isin: row.isin.trim().toUpperCase(), units: Number(row.units),
       statement_nav: row.statement_nav === '' || row.statement_nav == null ? null : Number(row.statement_nav),
+      ...(rowStatus === 'NEEDS_REVIEW' ? { review_status: 'confirmed' } : {}),
     }))
-      : draft.rows.map((initial, index) => ({ ...initial, ...readFields(form, fields, index + ':') }));
+      : draft.rows.map((initial, index) => ({ initial, index })).filter(({ index }) => approved[index] && !imported.has(index))
+        .map(({ initial, index }) => {
+          const { status: rowStatus, issues, evidence, schema, candidate_index: candidateIndex, ...values } = initial;
+          const detailFields = reviewDetailFields(kind, initial, activeName);
+          return {
+            ...values, ...readFields(form, fields, index + ':'),
+            ...(detailFields.length ? { details: readDetailFields(form, detailFields, index + ':detail:') } : {}),
+            ...(draft.attemptId ? { candidate_index: candidateIndex ?? index } : {}),
+            ...(rowStatus === 'NEEDS_REVIEW' ? { review_status: 'confirmed' } : {}),
+            ...(matchFor(initial) ? { update_existing: true } : {}),
+          };
+        });
+    if (!rows.length) {
+      setBusy(false);
+      setError('Tick at least one record to import.');
+      return;
+    }
+    let stored = storedFile;
+    let uploadedNow = false;
     try {
+      if (keepCopy && storageOn && !stored) {
+        const upload = new FormData();
+        upload.append('file', file);
+        upload.append('kind', kind);
+        if (member) upload.append('member', member);
+        if (Number(category)) upload.append('category', category);
+        stored = await portalRequest(prefix + 'files/', { method: 'POST', data: upload });
+        uploadedNow = !stored.duplicate;
+      }
       const result = await portalRequest(prefix + 'imports/' + kind + '/', { method: 'POST', data: {
         rows, name: file.name, fingerprint: draft.fingerprint, member, category: Number(category) || null,
+        extraction: draft.extraction, attempt: draft.attemptId ?? null, stored_file: stored?.id ?? null,
       } });
-      onSaved({ ...result, member, name: file.name });
+      setStoredFile(stored);
+      if (holding) {
+        onSaved({ ...result, member, name: file.name });
+        return;
+      }
+      const done = new Set(imported);
+      draft.rows.forEach((_, index) => { if (approved[index]) done.add(index); });
+      setImported(done);
+      setLastResult(result);
+      if (done.size === draft.rows.length) {
+        onSaved({ ...result, member, name: file.name });
+        return;
+      }
+      setNotice(`${rows.length} record${rows.length === 1 ? '' : 's'} imported. ${draft.rows.length - done.size} left to review; tick them when checked, or close.`);
     } catch (failure) {
+      // Do not leave a newly stored original behind when the import itself was refused.
+      if (uploadedNow) portalRequest(prefix + 'files/' + stored.id + '/', { method: 'DELETE' }).catch(() => {});
       setError(failure.message);
     } finally {
       setBusy(false);
@@ -305,7 +482,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     }));
   }
 
-  return <Modal title={'Upload ' + kindNames[kind] + ' PDF'} onClose={busy ? undefined : onClose} wide={holding && draft?.rows.length > 0}>
+  return <Modal title={'Upload ' + kindNames[kind] + ' PDF'} onClose={busy ? undefined : imported.size ? finish : onClose} wide={draft?.rows.length > 0}>
     <form className="portal-form" onSubmit={(event) => extract(event, scanRequested)}>
       <div className="portal-upload-owner">
         <div><small>Statement owner</small><strong>{account.name}</strong>
@@ -350,18 +527,34 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     </form>
     {draft?.rows.length > 0 && <form className="portal-form" onSubmit={confirm}>
       <Badge tone="gold">Document-extracted · Unverified</Badge>
+      <ExtractionNotes draft={draft} kind={kind} categoryName={activeName} />
+        <div className="portal-actions"><button type="button" disabled={!file || busy}
+          onClick={() => extract({ preventDefault() {} }, scanRequested)}>Retry extraction from this PDF</button></div>
       {holding ? <>
         <h3>Review extracted holdings</h3>
         {draft.scannedPages > 0 && <p>Check the scanned scheme names, ISINs, units, and NAV against the PDF. You can correct the fields in the table.</p>}
         <HoldingTable rows={draft.rows.map((data, index) => ({ id: index, data, member, document_name: file.name }))}
           account={account} disabled={busy} onFieldChange={draft.scannedPages > 0 ? editScannedField : undefined} />
         <p>Statement value uses the closing units and statement NAV. Latest values and changes show Pending when the latest NAV is unavailable.</p>
-      </> : draft.rows.map((values, index) => <fieldset key={index}><legend>{index + 1}. {values.name || 'Review record'}</legend>
-        <DataFields fields={fields} values={values} prefix={index + ':'} />
-      </fieldset>)}
+        {draft.candidate?.aggregated && <SchemeSummary schemes={draft.candidate.aggregated} folios={draft.rows.length} />}
+        {flagged > 0 && <label className="portal-check"><input type="checkbox" checked={reviewConfirmed} disabled={busy}
+          onChange={(event) => setReviewConfirmed(event.target.checked)} />
+          I checked the {flagged} row{flagged === 1 ? '' : 's'} marked Needs review against the statement.</label>}
+      </> : <>
+        <h3>Review {draft.rows.length} extracted record{draft.rows.length === 1 ? '' : 's'}</h3>
+        <p>Each record is imported only when you tick it. Records marked Needs review stay out until you have checked them against the PDF.</p>
+        {draft.rows.map((values, index) => <RecordReview key={index} index={index} values={values} fields={fields}
+          kind={kind} categoryName={activeName}
+          done={imported.has(index)} busy={busy} match={matchFor(values)} approved={Boolean(approved[index])}
+          onApprove={(checked) => setApproved((current) => ({ ...current, [index]: checked }))} />)}
+      </>}
+      {notice && <p role="status" className="portal-record-notice">{notice}</p>}
+      {storageOn && <label className="portal-check"><input type="checkbox" checked={keepCopy} disabled={busy}
+        onChange={(event) => setKeepCopy(event.target.checked)} />
+        Keep an encrypted copy of the original PDF (private to this account; it can be deleted later).</label>}
       <div className="portal-actions"><button className="portal-primary" disabled={busy}>
-        {busy ? 'Importing…' : 'Confirm & Import ' + draft.rows.length + ' Record(s)'}</button>
-      <button type="button" onClick={onClose} disabled={busy}>Cancel Import</button></div>
+        {busy ? 'Importing…' : holding ? 'Confirm & Import ' + draft.rows.length + ' Record(s)' : 'Confirm & Import ' + selectedCount + ' Selected'}</button>
+      <button type="button" onClick={imported.size ? finish : onClose} disabled={busy}>{imported.size ? 'Close' : 'Cancel Import'}</button></div>
     </form>}
   </Modal>;
 }

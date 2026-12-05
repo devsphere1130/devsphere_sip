@@ -1,0 +1,165 @@
+{
+  "corpus_version": 1,
+  "provenance": "synthetic-only; every provider, person, identifier and financial value is invented",
+  "documents": [
+    {
+      "id": "cas-multipage-digital",
+      "provider": "Example Transfer Agent",
+      "kind": "holding",
+      "category": "Mutual Funds",
+      "document_type": "MF_CAS",
+      "source_mode": "digital-text",
+      "pages": [
+        "Consolidated Account Statement\nExample Investor PAN: XXXXXX234F\nStatement for the period from 01-Jun-2026 to 30-Jun-2026",
+        "Axis Mutual Fund\nB123 - Axis Focused Fund - Direct Plan - Growth\nISIN : INF846K01DP8 Folio No : 91234567/12 Registrar : CAMS\nDate Transaction Amount Units NAV Unit Balance\nOpening Unit Balance: 0.000\n05-Jun-2026 Purchase 5000.00 85.000 58.82 85.000\nClosing Unit Balance: 85.000 Closing NAV: 58.86"
+      ]
+    },
+    {
+      "id": "life-standard-digital",
+      "provider": "Example Life Assurance Ltd",
+      "kind": "policy",
+      "category": "Life",
+      "document_type": "LIFE",
+      "source_mode": "digital-text",
+      "pages": [
+        "Example Life Assurance Ltd\nProtection contract schedule\nContract code: EXL-1001\nProtection plan: Example Secure Life\nProtection amount: Rs. 25,00,000\nRegular payment: Rs. 12,500\nPayment cycle: Yearly\nCover begins: 01/01/2025\nCover ends: 01/01/2055\nLife Insurance"
+      ]
+    },
+    {
+      "id": "health-ocr-transcript",
+      "provider": "Example Health Insurance Company Limited",
+      "kind": "policy",
+      "category": "Health",
+      "document_type": "HEALTH",
+      "source_mode": "synthetic-ocr-transcript",
+      "pages": [
+        "Example Health Insurance Company Limited\nPolicy Number EH-778899\nPlan Name Example Family Care\nPlan Type Family Floater\nMembers Covered 4\nSum Insured Rs 5,00,000\nTotal Premium Payable Rs 8,400\nPremium Payment Frequency Yearly\nPolicy Period 01-07-2026 to 30-06-2027\nCashless hospitalisation"
+      ]
+    },
+    {
+      "id": "general-motor-rotated-digital",
+      "provider": "Example General Insurance Company Limited",
+      "kind": "policy",
+      "category": "Motor",
+      "document_type": "GENERAL",
+      "source_mode": "digital-text-rotated-page",
+      "rotation": 90,
+      "pages": [
+        "Example General Insurance Company Limited\nPrivate Car Package Policy - Motor\nPolicy No. ACM/2026/554433\nInsured Declared Value (IDV) Rs 85,000\nTotal Premium Payable Rs 2,345\nPayment Mode: Annual\nPeriod of Insurance 10/08/2026 to 09/08/2027\nRegistration No: MH00AA0000\nMake / Model: Example Scooter 125"
+      ]
+    },
+    {
+      "id": "ulip-conflicting-multipage",
+      "provider": "Example Life Insurance Company Limited",
+      "kind": "policy",
+      "category": "ULIP",
+      "document_type": "ULIP",
+      "source_mode": "digital-text-multipage",
+      "pages": [
+        "Example Life Insurance Company Limited\nPolicy Number UL-4455\nSum Assured 10,00,000\nAnnual Premium 1,00,000",
+        "Example Life Insurance Company Limited\nPolicy Number UL-4455\nSum Assured 12,00,000\nAnnual Premium 1,00,000\nPremium Payment Mode Yearly\nProduct Type ULIP\nUnits Held 100\nFund NAV 10\nFund Value 1,000"
+      ]
+    },
+    {
+      "id": "fd-multiple-record-table",
+      "provider": "Example Cooperative Bank",
+      "kind": "investment",
+      "category": "Fixed Deposit (FD)",
+      "document_type": "FD",
+      "source_mode": "digital-text-multirecord",
+      "pages": [
+        "Example Cooperative Bank\nTerm deposit register\nBank Name: Example Cooperative Bank\nDeposit ticket\tBooked principal\tFunding date\tRedemption date\tRedemption proceeds\n40000000001\t1,00,000\t01-01-2024\t01-01-2027\t1,23,500\n40000000002\t2,50,000\t15-03-2025\t15-03-2028\t3,11,000"
+      ]
+    },
+    {
+      "id": "ppf-digital",
+      "provider": "Example Head Post Office",
+      "kind": "investment",
+      "category": "Public Provident Fund (PPF)",
+      "document_type": "PPF",
+      "source_mode": "digital-text",
+      "pages": [
+        "Public Provident Fund Account Statement\nPost Office: Example Head Post Office\nPPF Account No: PPF00012345\nAccount Opening Date: 01-04-2015\nFinancial Year: 2026-27\nTotal Deposits: 10,50,000\nClosing Balance: 18,40,200\nRate of Interest: 7.1%\nStatement as on: 31-07-2026"
+      ]
+    },
+    {
+      "id": "kvp-multiple-record-table",
+      "provider": "Example Post Office",
+      "kind": "investment",
+      "category": "Kisan Vikas Patra (KVP)",
+      "document_type": "KVP",
+      "source_mode": "digital-text-multirecord",
+      "pages": [
+        "Kisan Vikas Patra\nPost Office: Example Head Post Office\nCertificate No\tPurchase Date\tDenomination\tMaturity Date\tMaturity Value\n00AA111111\t10-01-2020\t50,000\t10-11-2029\t1,00,000\n00AA222222\t10-01-2021\t25,000\t10-07-2030\t50,000"
+      ]
+    },
+    {
+      "id": "nsc-digital",
+      "provider": "Example Savings Office",
+      "kind": "investment",
+      "category": "National Savings Certificate (NSC)",
+      "document_type": "NSC",
+      "source_mode": "digital-text",
+      "pages": [
+        "Example Savings Office\nNational Savings Certificate issue advice\nIssue serial: EXNSC-1001\nIssuing branch: Example Main Post Office\nSubscription date: 01-04-2024\nSubscription paid: Rs. 25,000\nRate of Interest: 7.7%\nMaturity Date: 01-04-2029"
+      ]
+    },
+    {
+      "id": "bonds-digital",
+      "provider": "Example Securities",
+      "kind": "investment",
+      "category": "Bonds",
+      "document_type": "BONDS",
+      "source_mode": "digital-text",
+      "pages": [
+        "Example Securities - Bond Holding Statement\nStatement Date: 30-06-2026\nBond Name: Example Infra 9.25% 2030 NCD\nISIN: INE000A07AB1\nIssuer: Example Infra Limited\nFace Value: 1,000\nQuantity: 50\nCoupon Rate: 9.25%\nCredit Rating: AA+\nMaturity Date: 15-03-2030"
+      ]
+    },
+    {
+      "id": "life-missing-fields",
+      "provider": "Example Life Assurance Ltd",
+      "kind": "policy",
+      "category": "Life",
+      "document_type": "LIFE",
+      "source_mode": "digital-text-incomplete",
+      "pages": [
+        "Example Life Assurance Ltd\nPolicy Number EXL-2002\nPlan Name Example Term Cover\nLife insurance policy"
+      ]
+    },
+    {
+      "id": "fd-conflicting-multipage",
+      "provider": "Example Bank Limited",
+      "kind": "investment",
+      "category": "Fixed Deposit (FD)",
+      "document_type": "FD",
+      "source_mode": "digital-text-conflicting",
+      "pages": [
+        "Bank Name: Example Bank Limited\nFD Number: 7001\nDeposit Amount: 1,00,000\nDate of Deposit: 01-01-2025\nMaturity Date: 01-01-2027",
+        "Bank Name: Example Bank Limited\nFD Number: 7001\nDeposit Amount: 1,10,000\nDate of Deposit: 01-01-2025\nMaturity Date: 01-01-2027"
+      ]
+    },
+    {
+      "id": "health-low-quality-ocr-transcript",
+      "provider": "Example Health Insurance Company Limited",
+      "kind": "policy",
+      "category": "Health",
+      "document_type": "HEALTH",
+      "source_mode": "synthetic-noisy-ocr-transcript",
+      "ocr_confidence": 42,
+      "pages": [
+        "Example Health Insurance Company Limited\nPolicy Number EH1O01\nPlan Name Example Basic Health\nSum Insured Rs 5,00,000\nTotal Premium Rs 8,400\nPremium Payment Frequency Yearly\nPolicy Period 01-01-2026 to 31-12-2026\nCashless hospitalisation"
+      ]
+    },
+    {
+      "id": "unknown-financial-layout",
+      "provider": "Example Financial Office",
+      "kind": "investment",
+      "category": "Unknown",
+      "document_type": "UNKNOWN",
+      "source_mode": "digital-text-unsupported",
+      "pages": [
+        "Example Financial Office\nAnnual Account Overview\nOpening amount 40,000\nActivity amount 12,500\nClosing amount 52,500\nPlease contact the office for account details"
+      ]
+    }
+  ]
+}

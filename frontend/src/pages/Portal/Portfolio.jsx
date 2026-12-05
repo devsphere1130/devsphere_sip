@@ -3,6 +3,8 @@ import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, S
 import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, known, latestValue, localDateKey, memberName, nextPremiumDue, PREMIUM_DUE_NOTE, money, policyGroup, recordsOf, statementValue } from './data.js';
 import { portalRequest } from './api.js';
 import { PolicyOverview } from './PolicyOverview.jsx';
+import { ValuationNotes, ValuationStatus, valuationEntries } from './ValuationView.jsx';
+import { currentTotalLabel, valuationMoney } from './valuation.js';
 
 const navFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 6 });
 const formatNav = (value) => value > 0 ? navFormat.format(value) : 'Pending';
@@ -14,7 +16,8 @@ export function HoldingTable({ rows, account, onFieldChange, disabled, emptyMess
     'NAV change', 'Statement value', 'Latest estimated value', 'Value change', 'NAV date', 'Source']}
     rows={rows.map((row, index) => {
       const hasUnits = Number(row.data.units) > 0;
-      const change = hasUnits ? holdingChange(row) : null;
+      const valuation = row.valuation;
+      const change = valuation ? valuation.comparison : hasUnits ? holdingChange(row) : null;
       const tone = change > 0 ? 'portal-holding-gain' : change < 0 ? 'portal-holding-loss' : '';
       const navChange = change == null ? null : ((row.data.latest_nav - row.data.statement_nav) / row.data.statement_nav * 100);
       const edit = (key, label, props = {}) => <input {...props} aria-label={label + ' for holding ' + (index + 1)}
@@ -25,17 +28,23 @@ export function HoldingTable({ rows, account, onFieldChange, disabled, emptyMess
         onFieldChange ? <div className="portal-ocr-scheme">
           {edit('name', 'Scheme name', { required: true, maxLength: 250 })}
           {edit('isin', 'ISIN', { maxLength: 12, placeholder: 'ISIN (optional)' })}
-        </div> : <><strong>{row.data.name}</strong><small>{row.data.isin || row.data.code || '—'}</small></>,
+        </div> : <><strong>{row.data.name}</strong>
+          <small>{row.data.isin || row.data.code || '—'}{row.data.folio ? ' · Folio ' + row.data.folio : ''}</small>
+          {row.data.status === 'NEEDS_REVIEW' && <Badge tone="red">Needs review</Badge>}</>,
         onFieldChange ? edit('units', 'Closing units', { required: true, type: 'number', step: 'any', min: 0 })
           : row.data.units.toLocaleString('en-IN', { maximumFractionDigits: 12 }),
         onFieldChange ? edit('statement_nav', 'Statement NAV', { type: 'number', step: 'any', min: 0, placeholder: 'Pending' })
           : <>{formatNav(row.data.statement_nav)}{row.data.statement_nav > 0 && <small>CAS PDF</small>}</>,
         formatNav(row.data.latest_nav),
         <span className={tone}>{navChange == null ? 'Pending' : (navChange > 0 ? '+' : '') + navChange.toFixed(2) + '%'}</span>,
-        money(hasUnits ? statementValue(row) : null), <strong>{money(hasUnits ? latestValue(row) : null)}</strong>,
-        <span className={tone}>{change > 0 ? '+' : ''}{money(change)}</span>,
+        <>{valuation ? valuationMoney(valuation.statement_value) : money(hasUnits ? statementValue(row) : null)}
+          {valuation?.statement_date && <small>{dateLabel(valuation.statement_date)}</small>}</>,
+        <><strong>{valuation ? valuationMoney(valuation.current_value) : money(hasUnits ? latestValue(row) : null)}</strong>
+          {valuation?.current_value != null && <small>{valuation.method}</small>}</>,
+        <span className={tone}>{change > 0 ? '+' : ''}{valuation ? valuationMoney(change) : money(change)}</span>,
         row.data.nav_date ? <>{dateLabel(row.data.nav_date)}{row.data.latest_nav_source && <small>{row.data.latest_nav_source}</small>}</> : 'Pending',
-        <><Badge tone="gold">{onFieldChange ? 'Review OCR' : 'CAS extracted'}</Badge><small>{row.document_name}</small></>,
+        <>{valuation ? <ValuationStatus status={valuation.status} />
+          : <Badge tone="gold">{onFieldChange ? 'Review OCR' : 'CAS extracted'}</Badge>}<small>{row.document_name}</small></>,
       ]];
     })} empty={emptyMessage || 'No mutual fund records imported.'} /></div>;
 }
@@ -64,9 +73,8 @@ function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, 
 
   const valued = rows.map((row) => {
     const quote = current?.valuations?.[row.id];
-    return quote ? { ...row, data: {
-      ...row.data, latest_nav: quote.latest_nav, nav_date: quote.nav_date, latest_nav_source: quote.latest_nav_source,
-    } } : row;
+    const valuation = current?.results?.[row.id] ?? row.valuation;
+    return { ...row, valuation, data: { ...row.data, ...quote } };
   });
   const missingStatementNav = valued.filter((row) => !(row.data.statement_nav > 0)).length;
   const missingLatestNav = valued.filter((row) => !(row.data.latest_nav > 0)).length;
@@ -81,7 +89,7 @@ function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, 
       : missingLatestNav > 0 && <p>{missingLatestNav} {missingLatestNav === 1 ? 'holding is' : 'holdings are'} missing Latest NAV from AMFI.</p>)}
     {current?.notice && <p role="status">{current.notice}</p>}
     <HoldingTable rows={valued} account={account} emptyMessage={emptyMessage} />
-    {rows.length > 0 && <p>Statement NAV comes from the CAS PDF. Latest NAV comes from AMFI by ISIN. The comparison requires both NAVs.</p>}
+    {rows.length > 0 && <p>AMFI valuations use the closing units reported in the CAS. A stale valuation may omit later transactions.</p>}
   </Panel>;
 }
 
@@ -101,9 +109,19 @@ export function HoldingPage({ rows, account, openUpload, admin, member, preview,
   </>;
 }
 
-export function DocumentTable({ documents, accountById, showAccount = true, onView }) {
+// Saves a stored original (decrypted by the server for its owner) to the user's device.
+export async function downloadStoredFile(prefix, fileId, name) {
+  const blob = await portalRequest(prefix + 'files/' + fileId + '/', { responseType: 'blob' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name || 'document.pdf';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+export function DocumentTable({ documents, accountById, showAccount = true, onView, filePrefix }) {
   return <Table headings={[...(showAccount ? ['Client'] : []), 'Family member', 'Document', 'Type',
-    'Imported rows', 'Uploaded', 'Status', ...(onView ? ['Action'] : [])]}
+    'Imported rows', 'Uploaded', 'Status', ...(filePrefix ? ['Original'] : []), ...(onView ? ['Action'] : [])]}
     rows={documents.map((document) => {
       const account = accountById(document.account_id);
       return [document.id, [
@@ -111,6 +129,9 @@ export function DocumentTable({ documents, accountById, showAccount = true, onVi
         document.member_id ? memberName(account, document.member_id) : 'Individual',
         document.name, { holding: 'Mutual Fund CAS', policy: 'Insurance Policy', investment: 'Investment statement' }[document.kind],
         document.count, dateLabel(document.created_at), <Badge tone="gold">Reviewed · Unverified</Badge>,
+        ...(filePrefix ? [document.stored_file_id
+          ? <button onClick={() => downloadStoredFile(filePrefix(document), document.stored_file_id, document.name).catch((error) => window.alert(error.message))}>Original PDF</button>
+          : <small>Not stored</small>] : []),
         ...(onView ? [<button onClick={() => onView(document)}>View Data →</button>] : []),
       ]];
     })} empty="No matching documents." />;
@@ -180,10 +201,10 @@ export function Overview({ account, rows, documents, go, onUpload, report = fals
       </Panel>}
     </div>
     {report && allowed('investment') && <Panel title="Investment and Goal Summary"><Metrics items={[
-      ['Investments', recordsOf(rows, 'investment').length], ['Current value', known(recordsOf(rows, 'investment'), (row) => row.data.value)],
+      ['Investments', recordsOf(rows, 'investment').length], ['Current value', currentTotalLabel(recordsOf(rows, 'investment'))],
       ['Financial goals', recordsOf(rows, 'goal').length], ['Total target amount', money(add(recordsOf(rows, 'goal'), (row) => row.data.target))],
     ]} /></Panel>}
-    {report && <Panel title="Uploaded Documents"><DocumentTable documents={documents} accountById={() => account} showAccount={false} /></Panel>}
+    {report && <Panel title="Uploaded Documents"><DocumentTable documents={documents} accountById={() => account} showAccount={false} filePrefix={() => ''} /></Panel>}
   </>;
 }
 
@@ -198,10 +219,15 @@ export function Details({ entries }) {
   return <dl className="portal-details">{entries.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || '—'}</dd></div>)}</dl>;
 }
 
-const displayAnnualPremium = (row) => row.data.frequency === 'Single' ? 'One-time' : money(annualPremium(row));
+const displayAnnualPremium = (row) => {
+  if (row.data.frequency === 'Single') return 'One-time';
+  const premium = row.valuation?.policy?.annual_premium;
+  return premium == null ? money(annualPremium(row)) : valuationMoney(premium);
+};
 
 function PolicyDetails({ row, client, onClose }) {
   const data = row.data;
+  const policy = row.valuation?.policy;
   const additional = detailEntries(data.details).filter(([, value]) => value);
   return <Modal title={data.name} onClose={onClose}>
     <div className="portal-form">
@@ -219,10 +245,13 @@ function PolicyDetails({ row, client, onClose }) {
         ['Next Premium Due', <PremiumDue data={data} />],
       ]} />
       {additional.length > 0 && <><h3>Policy-specific Details</h3><Details entries={additional} /></>}
+      {data.policy_type === 'ULIP' && <><h3>ULIP Fund Valuation</h3>
+        <Details entries={valuationEntries(row.valuation)} /><ValuationNotes result={row.valuation} /></>}
       <h3>Source and Verification</h3>
       <Details entries={[
         ['Source', row.document ? 'Reviewed PDF extraction' : 'Manual entry'], ['Document', row.document_name],
-        ['Verification', <Badge tone="gold">Unverified</Badge>], ['Last updated', dateLabel(row.updated_at)],
+        ['Policy status', policy?.status ?? 'Status unconfirmed'],
+        ['Last policy document date', dateLabel(policy?.document_date)], ['Last updated', dateLabel(row.updated_at)],
       ]} />
       {data.notes && <><h3>Notes</h3><p className="portal-policy-notes">{data.notes}</p></>}
     </div>
@@ -282,9 +311,11 @@ function PolicyListing({ rows, clientFor, actionsFor }) {
     ['Premium / Payment', ({ data }) => money(data.premium)],
     ['Frequency', ({ data }) => data.frequency],
     ['Annualised Premium', displayAnnualPremium],
+    ['Policy start', ({ data }) => dateLabel(data.start_date)],
     ['Next Premium Due', ({ data }) => <PremiumDue data={data} />],
     ['Maturity / Expiry', ({ data }) => dateLabel(data.maturity_date)],
-    ['Verification', () => <Badge tone="gold">Unverified</Badge>],
+    ['Policy status', (row) => row.valuation?.policy?.status ?? 'Status unconfirmed'],
+    ['Source PDF', (row) => (row.document ? <span title="Imported from this PDF after review">{row.document_name}</span> : 'Manual entry')],
   ];
   const listed = rows.map((row) => ({
     id: row.id,

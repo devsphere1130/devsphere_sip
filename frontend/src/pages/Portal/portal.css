@@ -277,3 +277,15 @@
   .portal-report > * { margin-bottom: 12px; }
   .portal-report .portal-panel { break-inside: avoid; }
 }
+.portal-extraction-notes { display: grid; gap: 4px; padding: 8px 10px; border-radius: 8px; background: var(--p-bg); border: 1px solid var(--p-line); }
+.portal-extraction-notes ul { margin: 4px 0 0; padding-left: 18px; color: var(--p-muted); font-size: 12px; }
+.portal-extraction-notes summary { cursor: pointer; font-size: 12px; font-weight: 650; }
+
+.portal-record-review { display: grid; gap: 8px; }
+.portal-record-review[disabled] { opacity: .7; }
+.portal-record-status { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.portal-record-issues { margin: 0; padding-left: 18px; color: var(--p-red); font-size: 12px; }
+.portal-record-match { padding: 6px 10px; border-radius: 8px; background: var(--p-gold-soft); color: #765217; font-size: 12px; }
+.portal-record-evidence { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--p-muted); overflow-wrap: anywhere; }
+.portal-record-notice { color: var(--p-green); font-weight: 650; }
+.portal-record-details { display: grid; gap: 8px; padding-top: 4px; }

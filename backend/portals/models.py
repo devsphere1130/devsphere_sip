@@ -72,6 +72,25 @@ class Document(models.Model):
     fingerprint = models.CharField(max_length=64)
     count = models.PositiveIntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
+    # How the browser extracted the rows. The original PDF is never uploaded or stored; these fields describe the
+    # extraction only. Blank / null = not recorded (documents imported before this was added, or older clients).
+    # The selected type is `kind` + `category`; the imported row count is `count`.
+    suggested_type = models.CharField(max_length=20, blank=True, default='')
+    suggestion_status = models.CharField(max_length=20, blank=True, default='')
+    suggestion_confidence = models.FloatField(null=True, blank=True)
+    extraction_method = models.CharField(max_length=10, blank=True, default='')
+    extractor_version = models.CharField(max_length=40, blank=True, default='')
+    extraction_status = models.CharField(max_length=30, blank=True, default='')
+    processed_at = models.DateTimeField(null=True, blank=True)
+    extracted_count = models.PositiveIntegerField(null=True, blank=True)
+    pages_total = models.PositiveIntegerField(null=True, blank=True)
+    pages_read = models.PositiveIntegerField(null=True, blank=True)
+    pages_ocr = models.PositiveIntegerField(null=True, blank=True)
+    validation_errors = models.JSONField(default=list, blank=True)
+    warnings = models.JSONField(default=list, blank=True)
+    source_evidence = models.CharField(max_length=20, default='unavailable')
+    # The stored original, when the user chose to keep one (Phase 1b). Null for every earlier import.
+    stored_file = models.ForeignKey('StoredFile', null=True, blank=True, on_delete=models.SET_NULL, related_name='documents')
 
     class Meta:
         ordering = ['-created_at', '-id']
@@ -107,3 +126,93 @@ class Record(models.Model):
         indexes = [
             models.Index(fields=['account', 'kind', 'member']),
         ]
+
+
+class StoredFile(models.Model):
+    """An original PDF kept in private, encrypted storage. The bytes live in the storage backend, never here."""
+
+    account = models.ForeignKey(PortalAccount, on_delete=models.CASCADE)
+    member = models.ForeignKey(PortalMember, null=True, blank=True, on_delete=models.PROTECT)
+    category = models.ForeignKey(Category, null=True, blank=True, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=12)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=60, default='application/pdf')
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    # Counted from the file's page objects; null when the count cannot be read (compressed object streams).
+    page_count = models.PositiveIntegerField(null=True, blank=True)
+    storage_backend = models.CharField(max_length=20)
+    storage_key = models.CharField(max_length=200, unique=True)
+    encrypted = models.BooleanField(default=True)
+    # 'heuristic_clean' = passed the built-in active-content checks; no antivirus engine is connected.
+    scan_status = models.CharField(max_length=20)
+    uploaded_by = models.CharField(max_length=80)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    retention_until = models.DateField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-uploaded_at', '-id']
+        indexes = [models.Index(fields=['account', 'sha256'])]
+
+
+class ExtractionAttempt(models.Model):
+    """Every extraction, successful or not. Candidates stay here, apart from approved Records."""
+
+    class Status(models.TextChoices):
+        UPLOADED = 'uploaded', 'Uploaded'
+        PROCESSING = 'processing', 'Processing'
+        EXTRACTED = 'extracted', 'Extracted'
+        NEEDS_REVIEW = 'needs_review', 'Needs review'
+        APPROVED = 'approved', 'Approved'
+        FAILED = 'failed', 'Failed'
+        PASSWORD_REQUIRED = 'password_required', 'Password required'
+        UNSUPPORTED = 'unsupported', 'Unsupported'
+
+    account = models.ForeignKey(PortalAccount, on_delete=models.CASCADE)
+    member = models.ForeignKey(PortalMember, null=True, blank=True, on_delete=models.PROTECT)
+    category = models.ForeignKey(Category, null=True, blank=True, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=12)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    file_name = models.CharField(max_length=255)
+    fingerprint = models.CharField(max_length=64, blank=True)
+    stored_file = models.ForeignKey(StoredFile, null=True, blank=True, on_delete=models.SET_NULL, related_name='attempts')
+    document = models.OneToOneField(Document, null=True, blank=True, on_delete=models.SET_NULL, related_name='attempt')
+    extractor_version = models.CharField(max_length=40, blank=True)
+    schema_version = models.CharField(max_length=40, blank=True)
+    suggested_type = models.CharField(max_length=20, blank=True)
+    extraction_method = models.CharField(max_length=10, blank=True)
+    pages_total = models.PositiveIntegerField(null=True, blank=True)
+    pages_read = models.PositiveIntegerField(null=True, blank=True)
+    pages_ocr = models.PositiveIntegerField(null=True, blank=True)
+    record_count = models.PositiveIntegerField(default=0)
+    # Raw extraction, normalized candidates (with per-field evidence) and statement details, exactly as extracted.
+    candidate = models.JSONField(default=dict, blank=True)
+    errors = models.JSONField(default=list, blank=True)
+    warnings = models.JSONField(default=list, blank=True)
+    # Field changes made in review before approval: [{row, field, extracted, approved}].
+    corrections = models.JSONField(default=list, blank=True)
+    failure_reason = models.CharField(max_length=300, blank=True)
+    created_by = models.CharField(max_length=80)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['account', 'status'])]
+
+
+class AuditEvent(models.Model):
+    """Append-only trail of document access and changes."""
+
+    account = models.ForeignKey(PortalAccount, on_delete=models.CASCADE)
+    stored_file = models.ForeignKey(StoredFile, null=True, blank=True, on_delete=models.SET_NULL)
+    attempt = models.ForeignKey(ExtractionAttempt, null=True, blank=True, on_delete=models.SET_NULL)
+    document = models.ForeignKey(Document, null=True, blank=True, on_delete=models.SET_NULL)
+    action = models.CharField(max_length=30)
+    actor = models.CharField(max_length=80)
+    detail = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']

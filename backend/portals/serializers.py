@@ -116,6 +116,19 @@ class HoldingData(serializers.Serializer):
     code = text(length=30)
     units = amount(True)
     statement_nav = amount()
+    # Folio-level identity and statement details (Phase 1b). All optional, so earlier records stay valid.
+    folio = text(length=40)
+    amc = text(length=120)
+    plan = text(length=20)
+    option = text(length=20)
+    statement_date = date()
+    cost = amount()
+    source_page = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=10000)
+    # 'confirmed' = a person checked a row the parser marked NEEDS_REVIEW.
+    review_status = serializers.ChoiceField(('', 'confirmed'), required=False)
+
+    def validate_folio(self, value):
+        return ''.join(value.split()).upper()
 
     def validate_units(self, value):
         if value <= 0:
@@ -137,6 +150,8 @@ class PolicyData(serializers.Serializer):
     renewal = date()
     notes = text(length=2000)
     details = serializers.DictField(child=text(length=500), required=False)
+    review_status = serializers.ChoiceField(('', 'confirmed'), required=False)
+    source_pages = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=10000), max_length=50, required=False)
 
 
 class InvestmentData(serializers.Serializer):
@@ -149,6 +164,9 @@ class InvestmentData(serializers.Serializer):
     value = amount()
     notes = text(length=2000)
     details = serializers.DictField(child=text(length=500), required=False)
+    ppf_transactions = text(length=40000)
+    review_status = serializers.ChoiceField(('', 'confirmed'), required=False)
+    source_pages = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=10000), max_length=50, required=False)
 
 
 class GoalData(serializers.Serializer):
