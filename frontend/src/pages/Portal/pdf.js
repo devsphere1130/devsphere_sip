@@ -1,6 +1,7 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { PDF_LIMIT, POLICY_TYPES } from './data.js';
+import { PDF_LIMIT } from './data.js';
+import { extractInvestment, extractPolicy } from './statementText.js';
 
 GlobalWorkerOptions.workerSrc = worker;
 
@@ -89,24 +90,6 @@ function holdings(text, summaryText = text) {
   return [...rows.values()];
 }
 
-function policies(text) {
-  const insurer = field(text, /(?:Insurer|Insurance Company|Company Name)\s*[:–-]\s*([^\n]+)/i);
-  const policyNumber = field(text, /Policy\s*(?:No\.?|Number)\s*[:–-]?\s*([A-Za-z0-9/\-]+)/i);
-  if (!insurer && !policyNumber) return [];
-  const type = field(text, /(?:Policy Type|Insurance Type|Category)\s*[:–-]\s*([^\n]+)/i);
-  const policyType = POLICY_TYPES.find((value) => type.toLowerCase().includes(value.toLowerCase()));
-  const frequency = field(text, /(?:Premium Mode|Premium Frequency|Payment Mode)\s*[:–-]\s*([^\n]+)/i);
-  return [{
-    name: field(text, /(?:Product Name|Policy Name|Plan Name)\s*[:–-]\s*([^\n]+)/i),
-    insurer, number: policyNumber, policy_type: policyType || '',
-    cover: number(field(text, /(?:Sum Assured|Sum Insured|Coverage)\s*[:₹Rs. ]+([\d,]+(?:\.\d+)?)/i)),
-    premium: number(field(text, /(?:Instalment Premium|Premium Amount|Premium)\s*[:₹Rs. ]+([\d,]+(?:\.\d+)?)/i)),
-    frequency: /single/i.test(frequency) ? 'Single' : /half|semi/i.test(frequency) ? 'Half-yearly'
-      : /quarter/i.test(frequency) ? 'Quarterly' : /month/i.test(frequency) ? 'Monthly'
-        : /annual|year/i.test(frequency) ? 'Yearly' : '',
-  }];
-}
-
 function investments(text, category) {
   if (category === 'Mutual Funds') return holdings(text).map((row) => ({
     name: row.name,
@@ -114,29 +97,30 @@ function investments(text, category) {
     value: null,
     details: { Units: String(row.units), ISIN: row.isin, 'Statement NAV': String(row.statement_nav ?? '') },
   }));
-  if (!['Fixed Deposit (FD)', 'Kisan Vikas Patra (KVP)', 'Public Provident Fund (PPF)', 'Pension Schemes'].includes(category)) return [];
-  const name = field(text, /(?:Account|Certificate|Scheme|Product|Plan)\s*(?:Name)?\s*[:–-]\s*([^\n]{5,85})/i);
-  const institution = field(text, /(?:Bank|Post Office|Institution|Provider)\s*[:–-]\s*([^\n]{3,85})/i);
-  const invested = number(field(text, /(?:Principal|Investment Amount|Purchase Amount|Total Deposits|Total Contributions)\s*[:₹Rs. ]+([\d,]+(?:\.\d+)?)/i));
-  const value = number(field(text, /(?:Current Balance|Current Value|Fund Value|Present Value)\s*[:₹Rs. ]+([\d,]+(?:\.\d+)?)/i));
-  const maturity = field(text, /(?:Maturity Date|Date of Maturity)\s*[:–-]\s*(\d{4}-\d{2}-\d{2})/i);
-  return name || invested != null || value != null
-    ? [{ name, institution, invested, value, maturity_date: maturity || null }]
-    : [];
+  return extractInvestment(text);
 }
 
-function textLines(items) {
+// Groups text into lines by position. With a cellGap, words further apart than that (table cells, side-by-side
+// columns) are separated by a tab so a label and its value are not run together with the next column.
+function textLines(items, cellGap = Infinity) {
   const positions = new Map();
   for (const item of items) {
     if (!item.str?.trim()) continue;
     const [, , , , x, y] = item.transform;
     const line = Math.round(y / 4) * 4;
     if (!positions.has(line)) positions.set(line, []);
-    positions.get(line).push([x, item.str]);
+    positions.get(line).push([x, item.str, x + (item.width || 0)]);
   }
-  return [...positions].sort(([a], [b]) => b - a).map(([, items]) => (
-    items.sort(([a], [b]) => a - b).map(([, value]) => value).join(' ')
-  )).join('\n');
+  return [...positions].sort(([a], [b]) => b - a).map(([, parts]) => {
+    parts.sort(([a], [b]) => a - b);
+    let text = '';
+    let end = null;
+    for (const [x, value, right] of parts) {
+      text += end === null ? value : (x - end > cellGap ? '\t' : ' ') + value;
+      end = right;
+    }
+    return text;
+  }).join('\n');
 }
 
 async function renderPage(page, scale) {
@@ -161,7 +145,9 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
   let scannedPages = 0;
   try {
     const pdf = await task.promise;
-    const limit = Math.min(pdf.numPages, kind === 'investment' ? 40 : 35);
+    // Reading a page's own text is quick, so every page is read (CAS closing balances often sit near the end).
+    // Only the slow OCR scan is capped (ocrLimit below).
+    const limit = Math.min(pdf.numPages, 500);
     const lines = [];
     const summaryPages = [];
     const factsheet = /(?:^|[^a-z])fact[\s_-]*sheet(?![a-z])/i;
@@ -169,12 +155,16 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
     let preview;
     for (let index = 1; index <= limit; index++) {
       const page = await pdf.getPage(index);
-      const embeddedText = textLines((await page.getTextContent()).items);
+      const embeddedText = textLines((await page.getTextContent()).items, kind === 'holding' ? Infinity : 12);
       const hasEmbeddedText = embeddedText.replace(/[^\p{L}\p{N}]/gu, '').length >= 24;
       let text = embeddedText;
       if (kind === 'holding' && index === 1) looksLikeFactsheet ||= factsheet.test(text);
       if (index === 1) preview = (await renderPage(page, 0.65)).toDataURL();
-      if (kind === 'holding' && !looksLikeFactsheet && (forceScan || !hasEmbeddedText)) {
+      // CAS pages are scanned on request or when image-only; other statements scan image-only pages.
+      const ocrLimit = kind === 'holding' ? 60 : 10;
+      const scanCas = kind === 'holding' && !looksLikeFactsheet && (forceScan || !hasEmbeddedText) && scannedPages < ocrLimit;
+      const scanStatement = kind !== 'holding' && !hasEmbeddedText && scannedPages < ocrLimit;
+      if (scanCas || scanStatement) {
         onScan?.(index, limit);
         try {
           if (!scanner) {
@@ -199,7 +189,7 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
     }
     const source = lines.join('\n');
     const rows = kind === 'holding' ? holdings(source, summaryPages.join('\f'))
-      : kind === 'policy' ? policies(source) : investments(source, category);
+      : kind === 'policy' ? extractPolicy(source) : investments(source, category);
     let emptyReason;
     if (!rows.length) {
       if (looksLikeFactsheet) {

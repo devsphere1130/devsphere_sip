@@ -77,6 +77,33 @@ export const detailEntries = (details) => Object.entries(details ?? {}).map(([na
 export function localDateKey(date) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
+function addMonths(iso, months) {
+  const [year, month, day] = iso.split('-').map(Number);
+  const first = new Date(year, month - 1 + months, 1);
+  const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return localDateKey(new Date(first.getFullYear(), first.getMonth(), Math.min(day, lastDay)));
+}
+const INSTALMENT_MONTHS = { Monthly: 1, Quarterly: 3, 'Half-yearly': 6, Yearly: 12 };
+
+// The date of a policy's next payment. A saved due date always wins; otherwise it is worked out:
+// the next instalment from the start date and frequency, or, once no instalment falls before the policy ends,
+// the renewal date (policy end) for policies that renew. Life and ULIP policies do not renew.
+export function nextPremiumDue(data, today = localDateKey(new Date())) {
+  if (data.renewal) return { date: data.renewal, kind: 'saved' };
+  const end = data.maturity_date || null;
+  const step = INSTALMENT_MONTHS[data.frequency];
+  if (step && /^\d{4}-\d{2}-\d{2}$/.test(data.start_date || '')) {
+    for (let count = 1; count <= 1200; count++) {
+      const due = addMonths(data.start_date, step * count);
+      if (end && due > end) break;
+      if (due >= today) return { date: due, kind: 'instalment' };
+    }
+  }
+  if (end && end >= today && !['Life', 'ULIP'].includes(data.policy_type)) return { date: end, kind: 'renewal' };
+  return { date: null, kind: 'none' };
+}
+export const PREMIUM_DUE_NOTE = { instalment: 'Next instalment (estimated)', renewal: 'Renewal date' };
+
 export const add = (rows, get) => rows.reduce((total, row) => total + (get(row) ?? 0), 0);
 export const known = (rows, get) => rows.some((row) => get(row) == null)
   ? 'Pending · ' + money(add(rows, get)) + ' known'

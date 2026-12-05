@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef } from 'react';
+import { forwardRef, useEffect, useId, useRef, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 
 export function Heading({ label, title, description, children }) {
@@ -31,6 +32,18 @@ export function Table({ headings, rows, empty = 'No records found.', scrollLabel
       : <tr><td className="portal-table-empty" colSpan={headings.length}>{empty}</td></tr>}</tbody>
   </table></div>;
 }
+
+// Password box with a show/hide eye button; use it inside <Field label="…">.
+export const PasswordInput = forwardRef(function PasswordInput(props, ref) {
+  const [visible, setVisible] = useState(false);
+  return <span className="portal-password">
+    <input ref={ref} {...props} type={visible ? 'text' : 'password'} />
+    <button type="button" className="portal-password-toggle" onClick={() => setVisible((value) => !value)}
+      aria-label={visible ? 'Hide password' : 'Show password'} aria-pressed={visible} disabled={props.disabled}>
+      {visible ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+    </button>
+  </span>;
+});
 
 export function Field({ label, children, ...props }) {
   return <label className="portal-field"><span>{label}</span>{children ?? <input {...props} />}</label>;
