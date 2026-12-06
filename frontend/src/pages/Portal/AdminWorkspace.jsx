@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileText, Plus, TrendingUp, UserCheck, Users } from 'lucide-react';
 import { AccountTypeBadge, Badge, ErrorText, Field, PasswordInput, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
@@ -7,6 +7,7 @@ import { portalRequest } from './api.js';
 import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage } from './Portfolio.jsx';
 import { HoldingsWorkspace } from './HoldingsWorkspace.jsx';
 import { GoalsPage, InvestmentDashboard, InvestmentDetail, InvestmentTable } from './Investments.jsx';
+import { currentTotalLabel } from './valuation.js';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
 import { Masters } from './Masters.jsx';
 import './dashboard.css';
@@ -335,7 +336,37 @@ function AdminDocuments({ workspace, byId, go, onView, canUpload, openUpload }) 
       <Field label="Search client or document name" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
       <Select label="Document type" value={type} onChange={(event) => setType(event.target.value)}
         choices={[[ '', 'All types' ], ['holding', 'Mutual Fund CAS'], ['policy', 'Insurance Policy'], ['investment', 'Investment statement']]} />
-    </div><DocumentTable documents={results} accountById={byId} onView={onView} /></Panel>
+    </div><DocumentTable documents={results} accountById={byId} onView={onView} filePrefix={(row) => 'accounts/' + row.account_id + '/'} /></Panel>
+  </>;
+}
+
+function ExtractionQuality() {
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    portalRequest('extraction-quality/').then((result) => { if (active) setReport(result); })
+      .catch((failure) => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, []);
+  return <>
+    <Heading title="Extraction Quality" description="Aggregate PDF extraction outcomes. This report contains counts only, without client or document details." />
+    <ErrorText message={error} />
+    {!report && !error && <p role="status">Loading extraction report…</p>}
+    {report && <>
+      <Metrics items={[
+        ['PDF Imports', report.total_pdf_imports], ['Successfully Extracted', report.successfully_extracted],
+        ['Needs Review', report.requiring_review], ['Failed', report.failed_extractions],
+        ['OCR Documents', report.ocr_documents, `${report.ocr_pages} pages scanned`], ['Unknown Formats', report.unknown_formats],
+        ['Validation Failures', report.validation_failures], ['Duplicate Detections', report.duplicate_detections],
+        ['AI Fallback Uses', report.ai_fallback_usage],
+      ]} />
+      <Panel title="Category Processing">
+        <Table headings={['Category', 'Imports', 'Successful', 'Needs review', 'Failed']}
+          rows={report.category_processing.map((item) => [item.category, [item.category, item.total, item.successful, item.needs_review, item.failed]])} />
+      </Panel>
+      <p className="portal-muted">AI fallback is disabled unless privacy approval, an approved category, and a provider are configured.</p>
+    </>}
   </>;
 }
 
@@ -369,7 +400,7 @@ function FamilyDetail({ account, workspace, edit, onMember, onUpload, go }) {
         rows={policies.map((row) => [row.id, [memberName(account, row.member), row.data.name, row.data.policy_type,
           money(row.data.cover), money(annualPremium(row))]])} />
       <h3>Documents</h3><DocumentTable documents={member ? docs.filter((row) => row.member_id === member) : docs}
-        accountById={() => account} showAccount={false} />
+        accountById={() => account} showAccount={false} filePrefix={() => 'accounts/' + account.id + '/'} />
     </Panel>
   </>;
 }
@@ -433,6 +464,9 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
 
   let content;
   switch (page) {
+    case 'extraction-quality':
+      content = <ExtractionQuality />;
+      break;
     case 'clients':
     case 'families':
       content = <Accounts key={page} family={page === 'families'} accounts={accounts} workspace={workspace} go={go}
@@ -494,10 +528,10 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         </Heading>
         <Metrics items={[
           ['Investments', investments.length], ['Total Invested', known(investments, (row) => row.data.invested)],
-          ['Current Value', known(investments, (row) => row.data.value)], ['Categories', new Set(investments.map((row) => row.category)).size],
+          ['Current Value', currentTotalLabel(investments)], ['Categories', new Set(investments.map((row) => row.category)).size],
         ]} />
         <Panel title="Investment Listing"><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all />
-          <InvestmentTable rows={investments} showOwner owner={ownerName} onView={setDetail} /></Panel>
+          <InvestmentTable rows={investments} showOwner listing owner={ownerName} onView={setDetail} /></Panel>
         <Panel title="Investment Documents"><DocumentTable documents={docs} accountById={byId} /></Panel>
       </>;
       break;

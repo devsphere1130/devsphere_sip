@@ -1,17 +1,28 @@
 import hashlib
+import json
 import math
+import re
+import uuid
 from collections import Counter
+from datetime import timedelta
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.http import HttpResponse
+from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .authentication import PortalAuthentication
-from .models import Category, Document, MODULES, PortalAccount, PortalMember, Record
+from .documents import DocumentRejected, inspect_pdf
+from .financial_valuation import trusted_quotes, value_record
+from .models import AuditEvent, Category, Document, ExtractionAttempt, MODULES, PortalAccount, PortalMember, Record, StoredFile
 from .serializers import AccountSerializer, CategorySerializer, MemberSerializer, validate_record_data
+from .storage import StorageUnavailable, get_storage, retention_days, storage_available
 
 
 RECORD_MODULES = {
@@ -60,14 +71,17 @@ class PortalView(APIView):
         return None
 
 
-def record_data(row, assignments):
-    return {
+def record_data(row, assignments, today=None, quotes=()):
+    result = {
         'id': row.id, 'kind': row.kind, 'account': row.account_id, 'member': row.member_id,
         'category': row.category_id, 'category_name': row.category.name if row.category else '',
         'document': row.document_id, 'document_name': row.document.name if row.document else '',
         'investments': assignments.get(row.id, []), 'assigned_goal': row.assigned_goal_id,
         'updated_at': row.updated_at, 'data': row.data,
     }
+    if today and row.kind in ('holding', 'policy', 'investment'):
+        result['valuation'] = value_record(row, today, quotes=quotes)
+    return result
 
 
 def workspace_data(accounts, kinds, member=None):
@@ -81,9 +95,10 @@ def workspace_data(accounts, kinds, member=None):
     for row in rows:
         if row.assigned_goal_id:
             assignments.setdefault(row.assigned_goal_id, []).append(row.id)
+    today, quotes = timezone.localdate(), trusted_quotes()
     return {
-        'records': [record_data(row, assignments) for row in rows],
-        'documents': list(docs.values('id', 'account_id', 'member_id', 'name', 'kind', 'count', 'created_at')),
+        'records': [record_data(row, assignments, today, quotes) for row in rows],
+        'documents': list(docs.values('id', 'account_id', 'member_id', 'name', 'kind', 'count', 'created_at', 'stored_file_id', 'extraction_status')),
     }
 
 
@@ -92,9 +107,11 @@ class SessionView(PortalView):
         if self.is_admin():
             return Response({
                 'role': 'admin', 'name': request.user.get_full_name() or 'Administrator',
-                'email': request.user.email, 'permissions': MODULES,
+                'email': request.user.email, 'permissions': MODULES, 'document_storage': storage_available(),
+                'document_retention_days': retention_days() if storage_available() else None,
             })
-        return Response(AccountSerializer(request.user).data)
+        return Response({**AccountSerializer(request.user).data, 'document_storage': storage_available(),
+                         'document_retention_days': retention_days() if storage_available() else None})
 
 
 class AccountList(PortalView):
@@ -235,6 +252,8 @@ class RecordView(PortalView):
             raise ValidationError({'member': 'An existing record keeps its assigned owner.'})
         category = selected_category(kind, payload.get('category'), getattr(row, 'category_id', None), lock=True)
         data = validate_record_data(kind, payload['data'])
+        if row is not None and row.data.get('history'):
+            data['history'] = row.data['history']  # statement history is kept through manual edits
         if row is None:
             row = Record(account=account, member=member, kind=kind)
         row.category = category
@@ -271,12 +290,65 @@ class GoalAssignmentView(PortalView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+DOCUMENT_TYPES = ('MF_CAS', 'LIFE', 'HEALTH', 'GENERAL', 'ULIP', 'PPF', 'KVP', 'FD', 'NSC', 'BONDS', 'PENSION', 'UNKNOWN')
+EXTRACTION_STATUSES = ('extracted', 'extracted_with_warnings', 'extracted_with_errors', 'no_records')
+
+
+class ExtractionMeta(serializers.Serializer):
+    """How the browser extracted the rows. Optional, so older clients keep working; reported, not verified."""
+    suggested_type = serializers.ChoiceField(DOCUMENT_TYPES, required=False)
+    suggestion_status = serializers.ChoiceField(('SUGGESTED', 'NEEDS_REVIEW', 'UNKNOWN'), required=False)
+    suggestion_confidence = serializers.FloatField(min_value=0, max_value=1, required=False)
+    method = serializers.ChoiceField(('text', 'ocr', 'mixed', 'none'), required=False)
+    extractor_version = serializers.RegexField(r'^[\w.+-]{1,40}$', required=False)
+    processed_at = serializers.DateTimeField(required=False)
+    pages_total = serializers.IntegerField(min_value=0, max_value=10000, required=False)
+    pages_read = serializers.IntegerField(min_value=0, max_value=10000, required=False)
+    pages_ocr = serializers.IntegerField(min_value=0, max_value=10000, required=False)
+    record_count = serializers.IntegerField(min_value=0, max_value=10000, required=False)
+    status = serializers.ChoiceField(EXTRACTION_STATUSES, required=False)
+    validation_errors = serializers.ListField(child=serializers.CharField(max_length=500), max_length=50, required=False)
+    warnings = serializers.ListField(child=serializers.CharField(max_length=500), max_length=50, required=False)
+    source_evidence = serializers.ChoiceField(('unavailable', 'page-level'), required=False)
+
+    def validate_processed_at(self, value):
+        if value > timezone.now() + timedelta(minutes=10):
+            raise serializers.ValidationError('Processing time cannot be in the future.')
+        return value
+
+    def validate(self, attrs):
+        read, ocr, total = attrs.get('pages_read'), attrs.get('pages_ocr'), attrs.get('pages_total')
+        if read is not None and total is not None and read > total:
+            raise serializers.ValidationError('Pages read cannot exceed the page count.')
+        if ocr is not None and read is not None and ocr > read:
+            raise serializers.ValidationError('OCR pages cannot exceed pages read.')
+        return attrs
+
+
+def extraction_fields(meta):
+    """Maps validated extraction metadata onto Document fields."""
+    if not meta:
+        return {}
+    names = {
+        'suggested_type': 'suggested_type', 'suggestion_status': 'suggestion_status',
+        'suggestion_confidence': 'suggestion_confidence', 'method': 'extraction_method',
+        'extractor_version': 'extractor_version', 'status': 'extraction_status', 'processed_at': 'processed_at',
+        'record_count': 'extracted_count', 'pages_total': 'pages_total', 'pages_read': 'pages_read',
+        'pages_ocr': 'pages_ocr', 'validation_errors': 'validation_errors', 'warnings': 'warnings',
+        'source_evidence': 'source_evidence',
+    }
+    return {field: meta[key] for key, field in names.items() if key in meta}
+
+
 class ImportPayload(serializers.Serializer):
     member = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     category = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     name = serializers.CharField(max_length=255)
     fingerprint = serializers.RegexField(r'^[0-9a-f]{64}$')
     rows = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=500)
+    extraction = ExtractionMeta(required=False)
+    attempt = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    stored_file = serializers.IntegerField(required=False, allow_null=True, min_value=1)
 
 
 def import_keys(kind, data):
@@ -285,9 +357,143 @@ def import_keys(kind, data):
         if data.get('isin'):
             keys.append(('isin', data['isin'].upper()))
         return keys
+    return [record_identity(kind, data)]
+
+
+def record_identity(kind, data, category_id=None):
+    """A policy is its policy number; an investment its category and account or certificate number (else its name)."""
     if kind == 'policy':
-        return [(data['insurer'].strip().casefold(), data['number'].strip().casefold())]
-    return [('name', data['name'].strip().casefold())]
+        return ('policy', re.sub(r'[^0-9A-Za-z]', '', data['number']).upper())
+    reference = re.sub(r'[^0-9A-Za-z]', '', data.get('reference') or '').upper()
+    if reference:
+        return ('investment', category_id, reference)
+    return ('investment-name', category_id, data['name'].strip().casefold())
+
+
+def holding_identity(data):
+    return (data.get('isin') or '').strip().upper(), ''.join((data.get('folio') or '').split()).upper(), data['name'].strip().casefold()
+
+
+def mutual_fund_investment_identity(data):
+    details = data.get('details') or {}
+    return holding_identity({
+        'isin': details.get('ISIN'),
+        'folio': data.get('reference') or details.get('Folio number') or details.get('Folio'),
+        'name': data['name'],
+    })
+
+
+def holding_identities_clash(first, second):
+    isin_a, folio_a, name_a = first
+    isin_b, folio_b, name_b = second
+    same_scheme = isin_a == isin_b if isin_a and isin_b else name_a == name_b
+    return same_scheme and (not folio_a or not folio_b or folio_a == folio_b)
+
+
+def holdings_clash(first, second):
+    """Same holding: same scheme (ISIN, or name when either has no ISIN) and the same folio, or a folio missing
+    on either side (an earlier import without folios cannot be told apart from a folio-level row)."""
+    return holding_identities_clash(holding_identity(first), holding_identity(second))
+
+
+def check_holding_duplicates(existing, data):
+    for index, item in enumerate(data):
+        for earlier in existing:
+            if holdings_clash(earlier, item):
+                folio = '' if earlier.get('folio') else ' An earlier import of this scheme has no folio; review or remove it first.'
+                raise ValidationError(f'A possible duplicate was found for {item["name"]}.{folio} No rows were imported.')
+        for other in data[:index]:
+            if holdings_clash(other, item):
+                raise ValidationError(f'{item["name"]} appears twice for the same folio. No rows were imported.')
+
+
+def linked_attempt(account, member, kind, category, attempt_id):
+    if not attempt_id:
+        return None
+    attempt = ExtractionAttempt.objects.select_for_update().filter(
+        pk=attempt_id, account=account, member=member, kind=kind,
+    ).first()
+    if attempt is None:
+        raise ValidationError({'attempt': 'The extraction record does not belong to this owner.'})
+    if attempt.category_id != getattr(category, 'pk', None):
+        raise ValidationError({'attempt': 'The extraction record belongs to a different category.'})
+    if attempt.status == ExtractionAttempt.Status.APPROVED:
+        raise ValidationError({'attempt': 'This extraction was already approved.'})
+    return attempt
+
+
+def linked_file(account, member, kind, category, file_id):
+    if not file_id:
+        return None
+    stored = StoredFile.objects.filter(pk=file_id, account=account, member=member, deleted_at__isnull=True).first()
+    if stored is None:
+        raise ValidationError({'stored_file': 'The stored document does not belong to this owner.'})
+    if stored.kind != kind or stored.category_id != getattr(category, 'pk', None):
+        raise ValidationError({'stored_file': 'The stored document belongs to a different type or category.'})
+    return stored
+
+
+def _differs(extracted, approved):
+    if isinstance(extracted, (int, float)) and isinstance(approved, (int, float)):
+        return not math.isclose(extracted, approved, rel_tol=0, abs_tol=1e-9)
+    return (extracted if extracted is not None else '') != (approved if approved is not None else '')
+
+
+def candidate_indexes(attempt, rows):
+    """Which extracted candidate each approved row came from, when the client sends `candidate_index`."""
+    given = [row.get('candidate_index') for row in rows]
+    if all(value is None for value in given):
+        return None
+    if attempt is None:
+        raise ValidationError({'rows': 'candidate_index needs the extraction record (attempt).'})
+    candidates = attempt.candidate.get('normalized') or []
+    approved = attempt.candidate.get('review') or {}
+    if any(not isinstance(value, int) or isinstance(value, bool) or not 0 <= value < len(candidates) for value in given):
+        raise ValidationError({'rows': 'Each row must name one extracted record.'})
+    if len(set(given)) != len(given):
+        raise ValidationError({'rows': 'An extracted record can be approved only once.'})
+    if any(approved.get(str(value)) == 'approved' for value in given):
+        raise ValidationError({'rows': 'One of these records was already approved.'})
+    return given
+
+
+def review_corrections(attempt, data, indexes=None):
+    """Compares approved rows with their extracted candidates; candidates flagged NEEDS_REVIEW must be confirmed."""
+    candidates = attempt.candidate.get('normalized') or []
+    if indexes is None:
+        if len(candidates) != len(data):
+            return [{'row': None, 'field': 'rows', 'extracted': len(candidates), 'approved': len(data)}]
+        indexes = list(range(len(data)))
+    corrections = []
+    for index, approved in zip(indexes, data):
+        candidate = candidates[index] if 0 <= index < len(candidates) else None
+        if not isinstance(candidate, dict):
+            continue
+        if candidate.get('status') == 'NEEDS_REVIEW' and approved.get('review_status') != 'confirmed':
+            raise ValidationError(f'Record {index + 1} needs review. Check it against the statement and confirm it before importing.')
+        extracted = candidate['values'] if isinstance(candidate.get('values'), dict) else candidate
+        for field, value in approved.items():
+            if field in ('review_status', 'details', 'source_pages'):
+                continue
+            if field in extracted and _differs(extracted[field], value):
+                corrections.append({'row': index, 'field': field, 'extracted': extracted[field], 'approved': value})
+            elif field not in extracted and 'values' in candidate and value not in (None, '', []):
+                # A value the reviewer supplied for a field the extractor did not find.
+                corrections.append({'row': index, 'field': field, 'extracted': None, 'approved': value})
+        for name, value in (approved.get('details') or {}).items():
+            before = (extracted.get('details') or {}).get(name)
+            if _differs(before, value):
+                corrections.append({'row': index, 'field': f'details.{name}', 'extracted': before, 'approved': value})
+    return corrections
+
+
+def actor_label(request):
+    return f'{request.auth["role"]}:{request.user.pk}'
+
+
+def audit(request, account, action, **links):
+    detail = links.pop('detail', {})
+    AuditEvent.objects.create(account=account, action=action, actor=actor_label(request), detail=detail, **links)
 
 
 def fill_missing_statement_nav(document, data):
@@ -329,26 +535,360 @@ class ImportView(PortalView):
         category = selected_category(kind, payload.get('category'), lock=True)
         data = [validate_record_data(kind, item) for item in payload['rows']]
         fingerprint = hashlib.sha256(f'{getattr(member, "pk", "")}:{payload["fingerprint"]}'.encode()).hexdigest()
-        document = Document.objects.filter(account=account, member=member, kind=kind, fingerprint=fingerprint).first()
-        if document:
-            if kind == 'holding':
-                updated = fill_missing_statement_nav(document, data)
-                if updated:
-                    return Response({'id': document.id, 'count': updated, 'updated': True})
-            raise ValidationError('This document was already imported for the selected owner.')
-        existing = Record.objects.filter(account=account, member=member, kind=kind, category=category)
-        keys = {key for row in existing for key in import_keys(kind, row.data)}
-        for item in data:
-            row_keys = import_keys(kind, item)
-            if any(key in keys for key in row_keys):
-                raise ValidationError(f'A possible duplicate was found for {item["name"]}. No rows were imported.')
-            keys.update(row_keys)
-        document = Document.objects.create(
-            account=account, member=member, category=category, kind=kind, name=payload['name'],
-            fingerprint=fingerprint, count=len(data),
-        )
+        attempt = linked_attempt(account, member, kind, category, payload.get('attempt'))
+        indexes = candidate_indexes(attempt, payload['rows'])
+        # A later batch of records from the same extraction joins the document created by the first batch.
+        document = attempt.document if attempt and attempt.document_id else None
+        if document is None and kind == 'holding':
+            # CAS holdings have no stable per-row identity, so the same CAS is refused while its holdings remain.
+            # Policies and investments are matched by policy/account number instead (plan_record_changes): the same
+            # PDF uploaded again updates those records, and never duplicates them.
+            duplicate = Document.objects.filter(account=account, member=member, kind=kind, fingerprint=fingerprint,
+                                                record__isnull=False).distinct().first()
+            if duplicate:
+                if kind == 'holding':
+                    updated = fill_missing_statement_nav(duplicate, data)
+                    if updated:
+                        return Response({'id': duplicate.id, 'count': updated, 'updated': True})
+                raise ValidationError('This CAS was already imported for the selected owner and its holdings are still in the '
+                                      'portfolio. Upload a newer CAS to update them, or delete those holdings first to '
+                                      'import this CAS again.')
+        existing = list(Record.objects.filter(account=account, member=member, kind=kind, category=category))
+        creates, updates = data, []
+        if kind == 'holding':
+            check_holding_duplicates([row.data for row in existing], data)
+        else:
+            creates, updates = plan_record_changes(kind, category, existing, payload['rows'], data)
+        stored = linked_file(account, member, kind, category, payload.get('stored_file'))
+        corrections = review_corrections(attempt, data, indexes) if attempt else []
+        if document is None:
+            fields = dict(member=member, category=category, name=payload['name'], count=len(data), stored_file=stored,
+                          **extraction_fields(payload.get('extraction')))
+            # The same PDF imported again after all its records were deleted: reuse the old document row (the
+            # fingerprint is unique per account), so its audit trail stays attached.
+            stale = Document.objects.select_for_update().filter(account=account, kind=kind, fingerprint=fingerprint).first()
+            if stale:
+                fields['stored_file'] = stored or stale.stored_file
+                ExtractionAttempt.objects.filter(document=stale).exclude(pk=getattr(attempt, 'pk', None)).update(document=None)
+                for name, value in fields.items():
+                    setattr(stale, name, value)
+                stale.save()
+                document = stale
+            else:
+                document = Document.objects.create(account=account, kind=kind, fingerprint=fingerprint, **fields)
+        else:
+            document.count += len(data)
+            document.save(update_fields=['count'])
         Record.objects.bulk_create([
             Record(account=account, member=member, category=category, kind=kind, document=document, data=item)
-            for item in data
+            for item in creates
         ])
-        return Response({'id': document.id, 'count': document.count}, status.HTTP_201_CREATED)
+        for record, item in updates:
+            previous = {key: value for key, value in record.data.items() if key != 'history'}
+            if previous == item:
+                continue  # the same statement again: nothing changed, so no history entry
+            # The earlier statement's values stay with the record as history; nothing is silently overwritten.
+            entry = {'replaced_at': timezone.now().isoformat(), 'document': record.document_id, 'data': previous}
+            record.data = {**item, 'history': (record.data.get('history') or [])[-19:] + [entry]}
+            record.document = document
+            record.save(update_fields=['data', 'document', 'updated_at'])
+        if attempt:
+            candidates = attempt.candidate.get('normalized') or []
+            review = attempt.candidate.setdefault('review', {})
+            for index in indexes if indexes is not None else range(len(candidates)):
+                review[str(index)] = 'approved'
+            done = len(review) >= len(candidates)
+            attempt.status = ExtractionAttempt.Status.APPROVED if done else ExtractionAttempt.Status.NEEDS_REVIEW
+            attempt.document = document
+            attempt.corrections = list(attempt.corrections or []) + corrections
+            attempt.stored_file = attempt.stored_file or stored
+            attempt.save(update_fields=['status', 'document', 'corrections', 'stored_file', 'candidate', 'updated_at'])
+        audit(request, account, 'approve', document=document, attempt=attempt, stored_file=stored,
+              detail={'created': len(creates), 'updated': len(updates), 'corrections': len(corrections)})
+        return Response({'id': document.id, 'count': document.count, 'created': len(creates), 'updated': len(updates)},
+                        status.HTTP_201_CREATED)
+
+
+def plan_record_changes(kind, category, existing, rows, data):
+    """Splits approved rows into new records and updates of records already in the portfolio.
+
+    A row matching an existing policy or account updates it only when the client asked (`update_existing`);
+    otherwise the import stops, so a duplicate is never created and a value is never replaced without consent."""
+    category_id = category.pk if category else None
+    mutual_funds = kind == 'investment' and category is not None and category.name == 'Mutual Funds'
+    known = {} if mutual_funds else {record_identity(kind, record.data, record.category_id): record for record in existing}
+    known_funds = [(mutual_fund_investment_identity(record.data), record) for record in existing] if mutual_funds else []
+    creates, updates, seen, seen_funds = [], [], set(), []
+    for row, item in zip(rows, data):
+        if mutual_funds:
+            identity = mutual_fund_investment_identity(item)
+            if any(holding_identities_clash(identity, other) for other in seen_funds):
+                raise ValidationError(f'{item["name"]} has a duplicate or missing folio in this import. Check the folio on each row. No rows were imported.')
+            seen_funds.append(identity)
+            matches = [(other, record) for other, record in known_funds if holding_identities_clash(identity, other)]
+            if len(matches) > 1 or any(other[1] != identity[1] for other, _ in matches):
+                raise ValidationError(f'{item["name"]} could match an existing investment. Check the folio on the saved investment and this import. No rows were imported.')
+            match = matches[0][1] if matches else None
+        else:
+            key = record_identity(kind, item, category_id)
+            if key in seen:
+                raise ValidationError(f'{item["name"]} appears twice in this import. No rows were imported.')
+            seen.add(key)
+            match = known.get(key)
+        if match is None:
+            creates.append(item)
+        elif row.get('update_existing') is True:
+            updates.append((match, item))
+        else:
+            raise ValidationError(f'{item["name"]} is already in the portfolio. Choose to update it with this statement, or remove it from the import.')
+    return creates, updates
+
+
+def require_upload_access(view, account, kind):
+    """Client access to documents of a kind: the kind's module, PDF uploads, and the Investment page if needed."""
+    if kind not in IMPORT_KINDS:
+        raise ValidationError({'kind': 'Choose holding, policy or investment.'})
+    if not view.is_admin():
+        view.require_module(account, RECORD_MODULES[kind])
+        view.require_module(account, 'upload')
+        if kind in RECORD_PAGES:
+            view.require_module(account, RECORD_PAGES[kind])
+
+
+def file_data(stored):
+    return {
+        'id': stored.id, 'account': stored.account_id, 'member': stored.member_id, 'category': stored.category_id,
+        'kind': stored.kind, 'original_name': stored.original_name, 'size': stored.size, 'sha256': stored.sha256,
+        'page_count': stored.page_count, 'scan_status': stored.scan_status, 'encrypted': stored.encrypted,
+        'uploaded_at': stored.uploaded_at, 'retention_until': stored.retention_until,
+    }
+
+
+class FileUpload(serializers.Serializer):
+    kind = serializers.ChoiceField(IMPORT_KINDS)
+    member = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    category = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+
+
+class FileView(PortalView):
+    """Upload an original PDF to private encrypted storage, or list an owner's stored files."""
+    parser_classes = (MultiPartParser,)
+
+    def get(self, request, account_id=None):
+        account = self.account(account_id)
+        files = StoredFile.objects.filter(account=account, deleted_at__isnull=True)
+        if not self.is_admin():
+            allowed = [kind for kind in IMPORT_KINDS if RECORD_MODULES[kind] in account.permissions]
+            files = files.filter(kind__in=allowed)
+        return Response([file_data(stored) for stored in files])
+
+    @transaction.atomic
+    def post(self, request, account_id=None):
+        try:
+            storage = get_storage()
+        except StorageUnavailable as error:
+            return Response({'detail': str(error)}, status.HTTP_503_SERVICE_UNAVAILABLE)
+        account = self.account(account_id, lock=True)
+        options = FileUpload(data=request.data)
+        options.is_valid(raise_exception=True)
+        kind = options.validated_data['kind']
+        require_upload_access(self, account, kind)
+        member = self.member(account, options.validated_data.get('member'), required=True)
+        category = selected_category(kind, options.validated_data.get('category'))
+        uploaded = request.FILES.get('file')
+        if uploaded is None:
+            raise ValidationError({'file': 'Choose a PDF file.'})
+        if uploaded.size > settings.DOCUMENT_MAX_BYTES:
+            raise ValidationError({'file': f'The file is larger than {settings.DOCUMENT_MAX_BYTES // (1024 * 1024)} MB.'})
+        data = uploaded.read()
+        try:
+            facts = inspect_pdf(uploaded.name, uploaded.content_type, data)
+        except DocumentRejected as error:
+            # Returned, not raised, so the transaction keeps the audit entry for the refused file.
+            audit(request, account, 'upload_rejected', detail={'name': uploaded.name[:255], 'reason': str(error)})
+            return Response({'file': [str(error)]}, status.HTTP_400_BAD_REQUEST)
+        digest = hashlib.sha256(data).hexdigest()
+        existing = StoredFile.objects.filter(
+            account=account, member=member, kind=kind, category=category, sha256=digest, deleted_at__isnull=True,
+        ).first()
+        if existing:
+            audit(request, account, 'upload_duplicate', stored_file=existing)
+            return Response({**file_data(existing), 'duplicate': True})
+        key = f'{account.pk}/{uuid.uuid4().hex}.bin'
+        storage.save(key, data)
+        try:
+            stored = StoredFile.objects.create(
+                account=account, member=member, category=category, kind=kind, original_name=uploaded.name[:255],
+                size=len(data), sha256=digest, page_count=facts['page_count'], storage_backend=storage.name,
+                storage_key=key, encrypted=True, scan_status=facts['scan_status'], uploaded_by=actor_label(request),
+                retention_until=timezone.localdate() + timedelta(days=retention_days()),
+            )
+            audit(request, account, 'upload', stored_file=stored, detail={'size': stored.size, 'password_protected': facts['encrypted_pdf']})
+        except BaseException:
+            # The encrypted bytes are outside the database transaction; remove them if metadata/audit creation fails.
+            storage.delete(key)
+            raise
+        return Response({**file_data(stored), 'duplicate': False}, status.HTTP_201_CREATED)
+
+
+class FileItemView(PortalView):
+    """Download (decrypted, owner only) or delete one stored original."""
+
+    def stored(self, account_id, file_id, lock=False):
+        account = self.account(account_id, lock=lock)
+        stored = get_object_or_404(StoredFile, pk=file_id, account=account, deleted_at__isnull=True)
+        require_upload_access(self, account, stored.kind)
+        return account, stored
+
+    def get(self, request, file_id, account_id=None):
+        account, stored = self.stored(account_id, file_id)
+        try:
+            data = get_storage().read(stored.storage_key)
+        except StorageUnavailable as error:
+            return Response({'detail': str(error)}, status.HTTP_503_SERVICE_UNAVAILABLE)
+        audit(request, account, 'download', stored_file=stored)
+        safe_name = re.sub(r'[^A-Za-z0-9._ -]', '_', stored.original_name) or 'document.pdf'
+        response = HttpResponse(data, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{safe_name}"'
+        response['Cache-Control'] = 'no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    @transaction.atomic
+    def delete(self, request, file_id, account_id=None):
+        account, stored = self.stored(account_id, file_id, lock=True)
+        try:
+            get_storage().delete(stored.storage_key)
+        except StorageUnavailable as error:
+            return Response({'detail': str(error)}, status.HTTP_503_SERVICE_UNAVAILABLE)
+        stored.deleted_at = timezone.now()
+        stored.save(update_fields=['deleted_at'])
+        audit(request, account, 'delete', stored_file=stored)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AttemptPayload(serializers.Serializer):
+    kind = serializers.ChoiceField(IMPORT_KINDS)
+    status = serializers.ChoiceField([value for value in ExtractionAttempt.Status.values if value != 'approved'])
+    member = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    category = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    file_name = serializers.CharField(max_length=255)
+    fingerprint = serializers.RegexField(r'^[0-9a-f]{64}$', required=False, allow_blank=True)
+    stored_file = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    extraction = ExtractionMeta(required=False)
+    schema_version = serializers.RegexField(r'^[\w.+-]{1,40}$', required=False)
+    candidate = serializers.DictField(required=False)
+    errors = serializers.ListField(child=serializers.CharField(max_length=500), max_length=50, required=False)
+    failure_reason = serializers.CharField(max_length=300, required=False, allow_blank=True)
+
+    def validate_candidate(self, value):
+        if len(json.dumps(value, default=str)) > 2_000_000:
+            raise serializers.ValidationError('The extraction candidate is too large.')
+        return value
+
+
+class ExtractionView(PortalView):
+    """Records each extraction attempt, including failures. Approval happens only through an import."""
+
+    def get(self, request, account_id=None):
+        account = self.account(account_id)
+        attempts = ExtractionAttempt.objects.filter(account=account)[:200]
+        return Response([{
+            'id': row.id, 'kind': row.kind, 'status': row.status, 'member': row.member_id, 'file_name': row.file_name,
+            'record_count': row.record_count, 'failure_reason': row.failure_reason, 'document': row.document_id,
+            'stored_file': row.stored_file_id, 'created_at': row.created_at,
+        } for row in attempts])
+
+    @transaction.atomic
+    def post(self, request, account_id=None):
+        account = self.account(account_id, lock=True)
+        serializer = AttemptPayload(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = serializer.validated_data
+        require_upload_access(self, account, payload['kind'])
+        member = self.member(account, payload.get('member'), required=True)
+        category = selected_category(payload['kind'], payload.get('category'))
+        stored = linked_file(account, member, payload['kind'], category, payload.get('stored_file'))
+        meta = payload.get('extraction') or {}
+        candidate = payload.get('candidate') or {}
+        attempt = ExtractionAttempt.objects.create(
+            account=account, member=member, category=category, kind=payload['kind'], status=payload['status'],
+            file_name=payload['file_name'],
+            fingerprint=hashlib.sha256(f'{getattr(member, "pk", "")}:{payload["fingerprint"]}'.encode()).hexdigest()
+            if payload.get('fingerprint') else '',
+            stored_file=stored, extractor_version=meta.get('extractor_version', ''),
+            schema_version=payload.get('schema_version', ''), suggested_type=meta.get('suggested_type', ''),
+            extraction_method=meta.get('method', ''), pages_total=meta.get('pages_total'),
+            pages_read=meta.get('pages_read'), pages_ocr=meta.get('pages_ocr'),
+            record_count=len(candidate.get('normalized') or []), candidate=candidate,
+            errors=payload.get('errors', []) + meta.get('validation_errors', []), warnings=meta.get('warnings', []),
+            failure_reason=payload.get('failure_reason', ''), created_by=actor_label(request),
+        )
+        audit(request, account, 'extraction', attempt=attempt, stored_file=stored, detail={'status': attempt.status})
+        return Response({'id': attempt.id, 'status': attempt.status}, status.HTTP_201_CREATED)
+
+
+class ExtractionQualityView(PortalView):
+    """Aggregate extraction outcomes for administrators; never returns account or document identifiers."""
+
+    def get(self, request):
+        self.require_admin()
+        attempts = ExtractionAttempt.objects.values(
+            'kind', 'category__name', 'status', 'suggested_type', 'extraction_method', 'pages_ocr',
+            'errors', 'warnings', 'candidate',
+        ).iterator(chunk_size=200)
+        categories = {}
+        total = successful = review = failed = 0
+        unknown = validation_failures = duplicate_detections = ai_usage = 0
+        ocr_documents = ocr_pages = 0
+        for row in attempts:
+            total += 1
+            successful += row['status'] in ('extracted', 'approved')
+            review += row['status'] == 'needs_review'
+            failed += row['status'] in ('failed', 'password_required', 'unsupported')
+            label = row['category__name'] or row['kind'].replace('_', ' ').title()
+            group = categories.setdefault(label, {'category': label, 'total': 0, 'successful': 0, 'needs_review': 0, 'failed': 0})
+            group['total'] += 1
+            status_value = row['status']
+            group['successful'] += status_value in ('extracted', 'approved')
+            group['needs_review'] += status_value == 'needs_review'
+            group['failed'] += status_value in ('failed', 'password_required', 'unsupported')
+            candidate = row['candidate'] if isinstance(row['candidate'], dict) else {}
+            diagnostics = candidate.get('diagnostics') if isinstance(candidate.get('diagnostics'), dict) else {}
+            extracted_records = candidate.get('normalized')
+            if not isinstance(extracted_records, list):
+                extracted_records = []
+            unknown += row['suggested_type'] == 'UNKNOWN' or bool(
+                diagnostics.get('unknown') or diagnostics.get('unknownProviderLayout')
+            )
+            has_validation_issue = bool(row['errors'])
+            has_duplicate = bool(diagnostics.get('repeatedSections') or diagnostics.get('repeatedSummaryRows'))
+            for record in extracted_records:
+                if not isinstance(record, dict):
+                    continue
+                issues = record.get('issues') if isinstance(record.get('issues'), list) else []
+                has_validation_issue |= record.get('status') == 'NEEDS_REVIEW' or any(
+                    isinstance(issue, dict) and issue.get('review') for issue in issues
+                )
+                has_duplicate |= any(isinstance(issue, dict) and issue.get('code') == 'DUPLICATE_RECORD' for issue in issues)
+            validation_failures += has_validation_issue
+            duplicate_detections += has_duplicate
+            fallback = candidate.get('ai_fallback') if isinstance(candidate.get('ai_fallback'), dict) else {}
+            ai_usage += bool(fallback.get('used'))
+            pages = row['pages_ocr'] or 0
+            if pages:
+                ocr_documents += 1
+                ocr_pages += pages
+        return Response({
+            'total_pdf_imports': total,
+            'successfully_extracted': successful,
+            'requiring_review': review,
+            'failed_extractions': failed,
+            'category_processing': sorted(categories.values(), key=lambda item: item['category'].casefold()),
+            'ocr_documents': ocr_documents,
+            'ocr_pages': ocr_pages,
+            'unknown_formats': unknown,
+            'validation_failures': validation_failures,
+            'duplicate_detections': duplicate_detections,
+            'ai_fallback_usage': ai_usage,
+        })

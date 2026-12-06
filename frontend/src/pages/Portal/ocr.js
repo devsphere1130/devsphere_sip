@@ -19,7 +19,7 @@ export async function createCasScanner() {
   return {
     async read(canvas) {
       const { data: result } = await worker.recognize(canvas);
-      return result.text;
+      return { text: result.text, confidence: Number.isFinite(result.confidence) ? result.confidence : null };
     },
     close: () => worker.terminate(),
   };

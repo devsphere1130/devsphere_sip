@@ -1,126 +1,49 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDF_LIMIT } from './data.js';
-import { extractInvestment, extractPolicy } from './statementText.js';
+import { RECORDS_VERSION, extractRecords } from './statementRecords.js';
+import { CAS_SCHEMA_VERSION, aggregateHoldings, parseCas } from './casText.js';
+import { validateHoldings } from './casValidation.js';
+import { classifyDocument } from './documentType.js';
+import { buildExtractionMeta } from './extractionMeta.js';
+import { assessExtractionQuality, scanPageSafely } from './extractionQuality.js';
+import { hasReadableText, textLines } from './textLayout.js';
 
+// PDF text acquisition: opens the PDF with pdf.js, reads each page's text (or OCR for image-only pages) and hands
+// the text to the pure parsers (casText.js, statementText.js). React state stays in RecordForms.jsx.
 GlobalWorkerOptions.workerSrc = worker;
 
-const field = (source, pattern) => source.match(pattern)?.[1]?.trim() || '';
-const number = (value) => value === '' ? null : Number(value.replaceAll(',', ''));
-const closingUnits = /\bClosing\s*(?:(?:Unit\s*)?Balance|Units)\s*[:=]?\s*([\d,]+(?:\.\d+)?)/i;
-const schemeLabel = /^Scheme(?:\s+Name)?\s*[:=]\s*/i;
-const valuationNav = /^(?:(?:Closing|Statement|Valuation)\s*NAV|NAV\s+(?:as\s+of|as\s+on|on)\s+\d{1,2}[-/.]\d{1,2}[-/.]\d{4})(?:\s*\(₹\))?\s*[:=]?\s*(?:₹|Rs\.?\s*)?\s*(\d[\d,]*(?:\.\d+)?)/i;
-
-function summaryValuations(text) {
-  const valuations = new Map();
-  for (const page of text.split('\f')) {
-    const lines = page.split('\n').map((line) => line.trim()).filter(Boolean);
-    const header = lines.findIndex((line, index) => {
-      if (!/\bScheme\s+Name\b/i.test(line)) return false;
-      const headings = lines.slice(Math.max(0, index - 3), index + 4).join(' ');
-      return [/\bISIN\b/i, /\bFolio\b/i, /\bClosing\b/i, /\bNAV\b/i, /\bValuation\b/i]
-        .every((label) => label.test(headings));
-    });
-    if (header < 0) continue;
-
-    for (const line of lines.slice(header + 1)) {
-      if (/\b(?:Grand Total|Load Structures|Statement of Transactions)\b/i.test(line)) break;
-      const row = line.match(/\b(INF[A-Z0-9]{9})\s+\S+\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+[\d,.]+\s+[\d,.]+(?:\s|$)/i);
-      if (!row) continue;
-      const isin = row[1].toUpperCase();
-      const units = number(row[2]);
-      const nav = number(row[3]);
-      if (!(units > 0 && nav > 0 && Number.isFinite(units) && Number.isFinite(nav))) continue;
-
-      const existing = valuations.get(isin);
-      if (existing) {
-        existing.units += units;
-        if (existing.nav !== nav) existing.nav = null;
-      } else {
-        valuations.set(isin, { units, nav });
-      }
-    }
-  }
-  return valuations;
+// A review row: the record's values plus what the review screen needs (status, issues, evidence, pages).
+function recordRow(record) {
+  return {
+    ...record.values, status: record.status, issues: record.issues.map((issue) => issue.message),
+    evidence: record.evidence, source_pages: record.source_pages, schema: record.schema, candidate_index: record.candidate_index,
+  };
 }
 
-function holdings(text, summaryText = text) {
-  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
-  const rows = new Map();
-  for (let index = 0; index < lines.length; index++) {
-    const balance = lines[index].match(closingUnits);
-    if (!balance || number(balance[1]) <= 0) continue;
-
-    const previous = lines.slice(Math.max(0, index - 85), index);
-    const boundary = previous.findLastIndex((line) => closingUnits.test(line));
-    const section = previous.slice(boundary + 1);
-    const headingIndex = section.findLastIndex((line) => !/^(?:Page|Date|Transaction|Opening|Closing|ISIN)/i.test(line)
-      && (schemeLabel.test(line) || /^[A-Z0-9]{2,12}\s*[-–]\s*.{8,}/i.test(line))
-      && /fund|plan|scheme|growth|index|opportunit|equity|liquid|debt|etf|bond/i.test(line));
-    const schemeLines = section.slice(Math.max(0, headingIndex));
-    const block = [...schemeLines, lines[index]].join('\n');
-    const isin = field(block, /\b(INF[A-Z0-9]{9})\b/i).toUpperCase();
-    const heading = section[headingIndex] || '';
-    if (!heading && !isin) continue;
-    const code = field(heading, /^([A-Z0-9]{2,12})\s*[-–]/i);
-    const name = heading.replace(schemeLabel, '').replace(/^[A-Z0-9]{2,12}\s*[-–]\s*/i, '')
-      .replace(/\s*(?:ISIN|Folio No|Scheme Code)\s*:.*$/i, '').trim() || isin;
-    const closingDetails = lines[index].slice(balance.index + balance[0].length).replace(/^[\s|;]+/, '');
-    const values = new Set([...schemeLines, closingDetails, lines[index + 1] ?? '']
-      .map((line) => number(field(line, valuationNav))).filter((value) => Number.isFinite(value) && value > 0));
-    const key = isin || name.toLowerCase();
-    const record = {
-      name: name.slice(0, 250), isin, code, units: number(balance[1]),
-      statement_nav: values.size === 1 ? [...values][0] : null,
-    };
-    if (rows.has(key)) {
-      const existing = rows.get(key);
-      existing.units += record.units;
-      if (existing.statement_nav !== record.statement_nav) existing.statement_nav = null;
-    } else {
-      rows.set(key, record);
-    }
-  }
-  for (const [isin, valuation] of summaryValuations(summaryText)) {
-    const record = rows.get(isin);
-    if (record && record.statement_nav == null && Math.abs(record.units - valuation.units) < 1e-8) {
-      record.statement_nav = valuation.nav;
-    }
-  }
-  return [...rows.values()];
-}
-
-function investments(text, category) {
-  if (category === 'Mutual Funds') return holdings(text).map((row) => ({
+function casInvestment(row) {
+  const { name, isin, amc, folio, units, statement_nav, statement_date, cost, market_value } = row.evidence;
+  const evidence = Object.fromEntries(Object.entries({
+    name, institution: amc, reference: folio, invested: cost, value: market_value,
+    'details.ISIN': isin, 'details.Units': units, 'details.Statement NAV': statement_nav,
+    'details.Statement date': statement_date,
+  }).filter(([, entry]) => entry?.page));
+  return {
     name: row.name,
-    invested: null,
-    value: null,
-    details: { Units: String(row.units), ISIN: row.isin, 'Statement NAV': String(row.statement_nav ?? '') },
-  }));
-  return extractInvestment(text);
-}
-
-// Groups text into lines by position. With a cellGap, words further apart than that (table cells, side-by-side
-// columns) are separated by a tab so a label and its value are not run together with the next column.
-function textLines(items, cellGap = Infinity) {
-  const positions = new Map();
-  for (const item of items) {
-    if (!item.str?.trim()) continue;
-    const [, , , , x, y] = item.transform;
-    const line = Math.round(y / 4) * 4;
-    if (!positions.has(line)) positions.set(line, []);
-    positions.get(line).push([x, item.str, x + (item.width || 0)]);
-  }
-  return [...positions].sort(([a], [b]) => b - a).map(([, parts]) => {
-    parts.sort(([a], [b]) => a - b);
-    let text = '';
-    let end = null;
-    for (const [x, value, right] of parts) {
-      text += end === null ? value : (x - end > cellGap ? '\t' : ' ') + value;
-      end = right;
-    }
-    return text;
-  }).join('\n');
+    institution: row.amc,
+    invested: row.cost,
+    value: market_value?.value ?? null,
+    reference: row.folio,
+    details: {
+      'Scheme name': name?.page ? row.name : '', 'AMC name': row.amc, 'Folio number': row.folio,
+      Units: String(row.units), ISIN: row.isin, 'Statement NAV': String(row.statement_nav ?? ''),
+      'Statement date': row.statement_date ?? '',
+    },
+    status: row.status,
+    issues: row.issues,
+    evidence,
+    source_pages: [...new Set([row.source_page, ...Object.values(evidence).map((entry) => entry.page)])].sort((a, b) => a - b),
+  };
 }
 
 async function renderPage(page, scale) {
@@ -143,29 +66,35 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
   const task = getDocument({ data: new Uint8Array(bytes), password, isEvalSupported: false });
   let scanner;
   let scannedPages = 0;
+  let skippedOcrPages = 0;
+  const ocrPages = [];
   try {
     const pdf = await task.promise;
+    const isCas = kind === 'holding' || (kind === 'investment' && category === 'Mutual Funds');
     // Reading a page's own text is quick, so every page is read (CAS closing balances often sit near the end).
     // Only the slow OCR scan is capped (ocrLimit below).
     const limit = Math.min(pdf.numPages, 500);
     const lines = [];
     const summaryPages = [];
+    const readableTextPages = new Set();
     const factsheet = /(?:^|[^a-z])fact[\s_-]*sheet(?![a-z])/i;
     let looksLikeFactsheet = kind === 'holding' && factsheet.test(file.name);
     let preview;
     for (let index = 1; index <= limit; index++) {
       const page = await pdf.getPage(index);
-      const embeddedText = textLines((await page.getTextContent()).items, kind === 'holding' ? Infinity : 12);
-      const hasEmbeddedText = embeddedText.replace(/[^\p{L}\p{N}]/gu, '').length >= 24;
+      const embeddedText = textLines((await page.getTextContent()).items, isCas ? Infinity : 12);
+      const hasEmbeddedText = hasReadableText(embeddedText);
+      if (hasEmbeddedText) readableTextPages.add(index);
       let text = embeddedText;
       if (kind === 'holding' && index === 1) looksLikeFactsheet ||= factsheet.test(text);
       if (index === 1) preview = (await renderPage(page, 0.65)).toDataURL();
-      // CAS pages are scanned on request or when image-only; other statements scan image-only pages.
       const ocrLimit = kind === 'holding' ? 60 : 10;
-      const scanCas = kind === 'holding' && !looksLikeFactsheet && (forceScan || !hasEmbeddedText) && scannedPages < ocrLimit;
-      const scanStatement = kind !== 'holding' && !hasEmbeddedText && scannedPages < ocrLimit;
-      if (scanCas || scanStatement) {
+      const needsScan = !looksLikeFactsheet && (forceScan || !hasEmbeddedText);
+      const canScan = needsScan && scannedPages < ocrLimit;
+      if (needsScan && !canScan) skippedOcrPages += 1;
+      if (canScan) {
         onScan?.(index, limit);
+        scannedPages += 1;
         try {
           if (!scanner) {
             const { createCasScanner } = await import('./ocr.js');
@@ -174,42 +103,94 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
           const size = page.getViewport({ scale: 1 });
           const canvas = await renderPage(page, Math.min(2.7, Math.sqrt(4_000_000 / (size.width * size.height))));
           try {
-            text = await scanner.read(canvas);
-            scannedPages += 1;
-            if (index === 1) looksLikeFactsheet ||= factsheet.test(text);
+            const scanned = await scanPageSafely(() => scanner.read(canvas));
+            if (!scanned.failed) text = scanned.text;
+            ocrPages.push({ page: index, confidence: scanned.confidence, failed: scanned.failed });
+            if (kind === 'holding' && index === 1) looksLikeFactsheet ||= factsheet.test(text);
           } finally {
             canvas.width = canvas.height = 0;
           }
-        } catch (error) {
-          throw new Error('The OCR scan could not finish. Try a clearer or smaller PDF.', { cause: error });
+        } catch {
+          // Keep text already read from other pages and record this page for review.
+          ocrPages.push({ page: index, confidence: null, failed: true });
         }
       }
       lines.push(text);
       summaryPages.push(hasEmbeddedText ? embeddedText : text);
     }
-    const source = lines.join('\n');
-    const rows = kind === 'holding' ? holdings(source, summaryPages.join('\f'))
-      : kind === 'policy' ? extractPolicy(source) : investments(source, category);
+    // CAS tables rely on exact units, NAVs and identifiers. Keep the PDF's own
+    // text when it yields holdings, using OCR on image-only pages and as a fallback.
+    const textCas = isCas ? parseCas(summaryPages) : null;
+    const useTextCas = Boolean(textCas && (!forceScan || textCas.holdings.length || !readableTextPages.size));
+    const cas = useTextCas ? textCas : isCas ? parseCas(lines, { summaryPages }) : null;
+    const source = (useTextCas ? summaryPages : lines).join('\n');
+    // Policies and non-fund investments: one row per policy, certificate or account found in the PDF.
+    const multi = cas ? null : extractRecords(lines, { kind, categoryName: category });
+    // Advisory only: the user's chosen kind and category still decide what is imported.
+    const suggestion = classifyDocument(source);
+    const quality = assessExtractionQuality({
+      records: multi?.records ?? [], diagnostics: multi?.diagnostics ?? {},
+      ocrPages: useTextCas ? ocrPages.filter(({ page }) => !readableTextPages.has(page)) : ocrPages,
+      suggestion, kind, categoryName: category,
+    });
+    const reviewPages = new Set([...quality.lowOcrPages, ...quality.failedOcrPages]);
+    const categoryNeedsReview = quality.issues.some((issue) => issue.code === 'UNVERIFIED_CATEGORY');
+    const holdings = cas?.holdings.map((row) => reviewPages.has(row.source_page) ? {
+      ...row, status: 'NEEDS_REVIEW', issues: [...row.issues, 'OCR quality was low or unreadable on the source page.'],
+    } : row);
+    if (multi) {
+      multi.records = multi.records.map((record) => {
+        const pageNeedsReview = record.source_pages.some((page) => reviewPages.has(page));
+        const message = pageNeedsReview ? 'OCR quality was low or unreadable on a source page.'
+          : categoryNeedsReview ? 'Document category is unverified; confirm the selected category.' : null;
+        if (!message || record.issues.some((issue) => issue.message === message)) return record;
+        return { ...record, status: 'NEEDS_REVIEW', issues: [...record.issues, {
+          message, code: pageNeedsReview ? 'POOR_OCR' : 'UNVERIFIED_CATEGORY', review: true,
+        }] };
+      });
+      quality.reviewRequired ||= multi.records.some((record) => record.status === 'NEEDS_REVIEW');
+    }
+    const rows = holdings ? (kind === 'holding' ? holdings : holdings.map(casInvestment)) : multi.records.map(recordRow);
+    const validation = cas ? validateHoldings(holdings, cas.diagnostics) : {
+      errors: [],
+      warnings: multi.records.flatMap((record, index) => record.issues.filter((issue) => issue.review)
+        .map((issue) => `Record ${index + 1} (${record.id || 'no number'}): ${issue.message}`)),
+    };
     let emptyReason;
     if (!rows.length) {
       if (looksLikeFactsheet) {
         emptyReason = 'This PDF appears to be a fund factsheet. Choose a Consolidated Account Statement (CAS) for the selected account or family member.';
       } else if (!/[\p{L}\p{N}]/u.test(source)) {
-        emptyReason = kind === 'holding' ? 'No readable text was found. Try a clearer scan or the original CAS PDF.'
-          : 'This PDF has no readable text. Upload the original text-based PDF instead of a scan or screenshot.';
-      } else if (kind === 'holding') {
+        emptyReason = 'No readable text was found. Try a clearer scan or the original PDF.';
+      } else if (isCas) {
         emptyReason = 'No holdings with closing units were found. Choose a detailed CAS that shows scheme names and closing balances.';
       } else {
-        emptyReason = 'No reliable records were found. Try a text-based statement or enter the record manually where available.';
+        emptyReason = 'No reliable records were found. Try a clearer scan, the original PDF, or manual entry where available.';
       }
     }
+    const warnings = limit < pdf.numPages ? [`Only the first ${limit} of ${pdf.numPages} pages were read.`] : [];
+    if (skippedOcrPages) warnings.push(`${skippedOcrPages} page(s) were not scanned (OCR limit reached).`);
+    warnings.push(...quality.issues.map((issue) => issue.message));
     return {
       rows, pages: pdf.numPages, limit, preview, fingerprint, emptyReason, scannedPages,
-      canRescan: kind === 'holding' && !looksLikeFactsheet,
+      canRescan: !looksLikeFactsheet,
+      retainedPdfText: useTextCas && ocrPages.some(({ page }) => readableTextPages.has(page)),
+      suggestion, validation,
+      // Raw candidates and statement details for the extraction record; approved rows are sent separately.
+      candidate: kind === 'holding' ? {
+        schema_version: CAS_SCHEMA_VERSION, statement: cas.statement, raw: cas.raw,
+        normalized: rows, aggregated: aggregateHoldings(rows), diagnostics: cas.diagnostics, quality,
+      } : cas ? { schema_version: 'investment-rules-v1', normalized: rows, diagnostics: cas.diagnostics, quality }
+        : { schema_version: RECORDS_VERSION, normalized: multi.records, diagnostics: multi.diagnostics, quality },
+      extraction: buildExtractionMeta({
+        suggestion, pagesTotal: pdf.numPages, pagesRead: limit, pagesOcr: scannedPages,
+        rowCount: rows.length, validation, warnings, quality,
+        sourceEvidence: 'page-level',
+      }),
     };
   } catch (failure) {
     if (failure.name === 'PasswordException' || failure.cause) throw failure;
-    throw new Error('Unable to read the PDF. Check that it opens and contains selectable text.');
+    throw new Error('Unable to read the PDF. Check that it opens and try again.');
   } finally {
     try {
       await scanner?.close();

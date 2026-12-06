@@ -64,7 +64,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 
 DATABASES = {
     'default': dj_database_url.config(
-        default=os.getenv('DATABASE_URL', 'postgres://postgres:root@localhost:5432/dev_sip'),
+        default=os.getenv('DATABASE_URL', 'postgres://postgres:root@localhost:5432/mns_db'),
         conn_max_age=60,
     )
 }
@@ -171,3 +171,24 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
 }
+
+# Original-document storage (Phase 1b). Off unless configured. 'local' writes encrypted files to a persistent
+# disk and is refused on Vercel; a cloud backend must be added before production can keep originals.
+DOCUMENT_STORAGE_BACKEND = os.getenv('DOCUMENT_STORAGE_BACKEND', '').strip().lower()
+DOCUMENT_STORAGE_DIR = os.getenv('DOCUMENT_STORAGE_DIR', '')
+DOCUMENT_ENCRYPTION_KEY = os.getenv('DOCUMENT_ENCRYPTION_KEY', '')
+DOCUMENT_MAX_BYTES = int(os.getenv('DOCUMENT_MAX_BYTES', str(10 * 1024 * 1024)))
+DOCUMENT_MAX_PAGES = int(os.getenv('DOCUMENT_MAX_PAGES', '500'))
+# Must be set explicitly (1-3650 days) to the client's approved period; there is no default and no 'keep forever'.
+DOCUMENT_RETENTION_DAYS = os.getenv('DOCUMENT_RETENTION_DAYS', '').strip()
+# Optional extraction fallback is fail-closed. Enabling it requires explicit privacy approval, an approved
+# category allowlist and a configured adapter identifier. No adapter is supplied or configured by this project.
+DOCUMENT_AI_FALLBACK_ENABLED = os.getenv('DOCUMENT_AI_FALLBACK_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes', 'on')
+DOCUMENT_AI_PRIVACY_APPROVED = os.getenv('DOCUMENT_AI_PRIVACY_APPROVED', 'false').strip().lower() in ('1', 'true', 'yes', 'on')
+DOCUMENT_AI_APPROVED_CATEGORIES = tuple(value.strip() for value in os.getenv('DOCUMENT_AI_APPROVED_CATEGORIES', '').split(',') if value.strip())
+DOCUMENT_AI_PROVIDER = os.getenv('DOCUMENT_AI_PROVIDER', '').strip()
+# Optional operator-curated JSON snapshots. The valuation service makes no external quote requests.
+PORTAL_VALUATION_QUOTES = os.getenv('PORTAL_VALUATION_QUOTES', '')
+# Uploads are read in memory up to this size so the PDF checks can run; larger requests are refused.
+DATA_UPLOAD_MAX_MEMORY_SIZE = max(DOCUMENT_MAX_BYTES + 1024 * 1024, 2_621_440)
+FILE_UPLOAD_MAX_MEMORY_SIZE = DATA_UPLOAD_MAX_MEMORY_SIZE

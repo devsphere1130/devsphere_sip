@@ -1,0 +1,19 @@
+{
+  "pilot_version": 1,
+  "pilot_id": "REPLACE_WITH_NON_IDENTIFYING_PILOT_ID",
+  "provenance": "authorized-anonymized-real-document-pilot",
+  "consent_reference": "REPLACE_WITH_INTERNAL_APPROVAL_REFERENCE",
+  "documents": [
+    { "id": "cas-provider-01", "provider_alias": "CAS_PROVIDER_01", "filename": "REPLACE_CAS_PROVIDER_01.pdf", "sha256": "", "kind": "holding", "category": "Mutual Funds", "source_mode": "digital-text" },
+    { "id": "cas-provider-02", "provider_alias": "CAS_PROVIDER_02", "filename": "REPLACE_CAS_PROVIDER_02.pdf", "sha256": "", "kind": "holding", "category": "Mutual Funds", "source_mode": "digital-text" },
+    { "id": "life-01", "provider_alias": "LIFE_PROVIDER_01", "filename": "REPLACE_LIFE_POLICY.pdf", "sha256": "", "kind": "policy", "category": "Life", "source_mode": "digital-text" },
+    { "id": "health-01", "provider_alias": "HEALTH_PROVIDER_01", "filename": "REPLACE_HEALTH_POLICY.pdf", "sha256": "", "kind": "policy", "category": "Health", "source_mode": "scanned" },
+    { "id": "general-01", "provider_alias": "GENERAL_INSURER_01", "filename": "REPLACE_GENERAL_POLICY.pdf", "sha256": "", "kind": "policy", "category": "Motor", "source_mode": "digital-text" },
+    { "id": "fd-01", "provider_alias": "BANK_01", "filename": "REPLACE_FD_STATEMENT.pdf", "sha256": "", "kind": "investment", "category": "Fixed Deposit (FD)", "source_mode": "digital-text" },
+    { "id": "ppf-01", "provider_alias": "POST_OFFICE_01", "filename": "REPLACE_PPF_STATEMENT.pdf", "sha256": "", "kind": "investment", "category": "Public Provident Fund (PPF)", "source_mode": "digital-text" },
+    { "id": "kvp-01", "provider_alias": "POST_OFFICE_02", "filename": "REPLACE_KVP_CERTIFICATE.pdf", "sha256": "", "kind": "investment", "category": "Kisan Vikas Patra (KVP)", "source_mode": "digital-text" },
+    { "id": "nsc-01", "provider_alias": "POST_OFFICE_03", "filename": "REPLACE_NSC_CERTIFICATE.pdf", "sha256": "", "kind": "investment", "category": "National Savings Certificate (NSC)", "source_mode": "digital-text" },
+    { "id": "ulip-01", "provider_alias": "LIFE_PROVIDER_02", "filename": "REPLACE_ULIP_STATEMENT.pdf", "sha256": "", "kind": "policy", "category": "ULIP", "source_mode": "digital-text" },
+    { "id": "bond-01", "provider_alias": "BOND_PROVIDER_01", "filename": "REPLACE_BOND_STATEMENT.pdf", "sha256": "", "kind": "investment", "category": "Bonds", "source_mode": "digital-text" }
+  ]
+}

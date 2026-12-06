@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MNS real-document extraction pilot</title>
+    <style>
+      body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #172033; font: 16px/1.5 system-ui, sans-serif; }
+      h1 { font-size: 1.6rem; }
+      label { display: block; margin: 1rem 0 .35rem; font-weight: 600; }
+      input[type=file] { display: block; max-width: 100%; }
+      button, a { display: inline-block; margin: 1rem .5rem 1rem 0; padding: .65rem 1rem; }
+      pre { overflow: auto; padding: 1rem; background: #f1f5f9; border-radius: .5rem; }
+      .privacy { padding: 1rem; background: #fff7ed; border-left: 4px solid #c2410c; }
+    </style>
+  </head>
+  <body>
+    <h1>MNS real-document extraction pilot</h1>
+    <p class="privacy">Local browser processing only. Use authorized, anonymized PDFs. This page does not call the Django API or save source text. The downloadable report contains pseudonymous document IDs, field names and aggregate counts, never extracted values.</p>
+    <label for="manifest">Pilot manifest JSON</label>
+    <input id="manifest" type="file" accept="application/json,.json" />
+    <label for="ground-truth">Human-reviewed ground truth JSON</label>
+    <input id="ground-truth" type="file" accept="application/json,.json" />
+    <label for="pdfs">PDF documents listed in the manifest</label>
+    <input id="pdfs" type="file" accept="application/pdf,.pdf" multiple />
+    <label><input id="force-scan" type="checkbox" /> Force OCR on readable mutual-fund CAS pages</label>
+    <button id="run" type="button">Run local pilot</button>
+    <a id="download" hidden download="real-document-pilot-results.json">Download redacted results</a>
+    <p id="status" role="status" aria-live="polite">Choose the manifest, ground truth, and listed PDFs.</p>
+    <pre id="results" aria-label="Pilot results"></pre>
+    <script type="module" src="./realDocumentPilot.js"></script>
+  </body>
+</html>

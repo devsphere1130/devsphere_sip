@@ -1,0 +1,116 @@
+{
+  "ground_truth_version": 1,
+  "review_status": "synthetic fixtures reviewed against their authored source text; not reviewed real-world financial documents",
+  "documents": [
+    {
+      "id": "cas-multipage-digital", "document_type": "MF_CAS", "category": "Mutual Funds",
+      "expected_review": false, "identifier_field": "folio",
+      "records": [{ "identifier": "91234567/12", "source_pages": [2], "fields": {
+        "name": "Axis Focused Fund - Direct Plan - Growth", "isin": "INF846K01DP8", "folio": "91234567/12", "units": 85, "statement_nav": 58.86
+      } }],
+      "evidence_fields": ["folio", "isin", "units", "statement_nav"]
+    },
+    {
+      "id": "life-standard-digital", "document_type": "LIFE", "category": "Life",
+      "expected_review": true, "missing_fields": ["policy_type"], "identifier_field": "number",
+      "records": [{ "identifier": "EXL-1001", "source_pages": [1], "fields": {
+        "number": "EXL-1001", "name": "Example Secure Life", "cover": 2500000, "premium": 12500,
+        "frequency": "Yearly", "start_date": "2025-01-01", "maturity_date": "2055-01-01"
+      } }],
+      "evidence_fields": ["number", "name", "cover", "premium", "start_date", "maturity_date"]
+    },
+    {
+      "id": "health-ocr-transcript", "document_type": "HEALTH", "category": "Health",
+      "expected_review": false, "identifier_field": "number",
+      "records": [{ "identifier": "EH-778899", "source_pages": [1], "fields": {
+        "number": "EH-778899", "name": "Example Family Care", "cover": 500000, "premium": 8400,
+        "frequency": "Yearly", "start_date": "2026-07-01", "maturity_date": "2027-06-30"
+      } }],
+      "evidence_fields": ["number", "cover", "premium", "start_date", "maturity_date"]
+    },
+    {
+      "id": "general-motor-rotated-digital", "document_type": "GENERAL", "category": "Motor",
+      "expected_review": true, "missing_fields": ["name"], "identifier_field": "number",
+      "records": [{ "identifier": "ACM/2026/554433", "source_pages": [1], "fields": {
+        "number": "ACM/2026/554433", "cover": 85000,
+        "premium": 2345, "frequency": "Yearly", "start_date": "2026-08-10", "maturity_date": "2027-08-09"
+      } }],
+      "evidence_fields": ["number", "cover", "premium", "start_date", "maturity_date"]
+    },
+    {
+      "id": "ulip-conflicting-multipage", "document_type": "ULIP", "category": "ULIP",
+      "expected_review": true, "duplicate_detected": true, "identifier_field": "number", "conflicting_fields": ["cover"],
+      "records": [{ "identifier": "UL-4455", "source_pages": [1, 2], "fields": { "number": "UL-4455" } }],
+      "evidence_fields": ["number"]
+    },
+    {
+      "id": "fd-multiple-record-table", "document_type": "FD", "category": "Fixed Deposit (FD)",
+      "expected_review": false, "identifier_field": "reference",
+      "records": [
+        { "identifier": "40000000001", "source_pages": [1], "fields": { "reference": "40000000001", "invested": 100000, "investment_date": "2024-01-01", "maturity_date": "2027-01-01" } },
+        { "identifier": "40000000002", "source_pages": [1], "fields": { "reference": "40000000002", "invested": 250000, "investment_date": "2025-03-15", "maturity_date": "2028-03-15" } }
+      ],
+      "evidence_fields": ["reference", "invested", "investment_date", "maturity_date"]
+    },
+    {
+      "id": "ppf-digital", "document_type": "PPF", "category": "Public Provident Fund (PPF)",
+      "expected_review": false, "identifier_field": "reference",
+      "records": [{ "identifier": "PPF00012345", "source_pages": [1], "fields": {
+        "reference": "PPF00012345", "invested": 1050000, "value": 1840200, "investment_date": "2015-04-01"
+      } }],
+      "evidence_fields": ["reference", "invested", "value", "investment_date"]
+    },
+    {
+      "id": "kvp-multiple-record-table", "document_type": "KVP", "category": "Kisan Vikas Patra (KVP)",
+      "expected_review": false, "identifier_field": "reference",
+      "records": [
+        { "identifier": "00AA111111", "source_pages": [1], "fields": { "reference": "00AA111111", "invested": 50000, "investment_date": "2020-01-10" } },
+        { "identifier": "00AA222222", "source_pages": [1], "fields": { "reference": "00AA222222", "invested": 25000, "investment_date": "2021-01-10" } }
+      ],
+      "evidence_fields": ["reference", "invested", "investment_date"]
+    },
+    {
+      "id": "nsc-digital", "document_type": "NSC", "category": "National Savings Certificate (NSC)",
+      "expected_review": false, "identifier_field": "reference",
+      "records": [{ "identifier": "EXNSC-1001", "source_pages": [1], "fields": {
+        "reference": "EXNSC-1001", "invested": 25000, "investment_date": "2024-04-01"
+      } }],
+      "evidence_fields": ["reference", "invested", "investment_date"]
+    },
+    {
+      "id": "bonds-digital", "document_type": "BONDS", "category": "Bonds",
+      "expected_review": false, "identifier_field": "reference",
+      "records": [{ "identifier": "INE000A07AB1", "source_pages": [1], "fields": {
+        "reference": "INE000A07AB1", "name": "Example Infra 9.25% 2030 NCD", "maturity_date": "2030-03-15",
+        "details.Face value": "1000", "details.Quantity": "50", "details.Coupon rate (%)": "9.25"
+      } }],
+      "evidence_fields": ["reference", "maturity_date", "details.Face value", "details.Quantity"]
+    },
+    {
+      "id": "life-missing-fields", "document_type": "LIFE", "category": "Life",
+      "expected_review": true, "identifier_field": "number", "missing_fields": ["cover", "premium", "frequency", "policy_type"],
+      "records": [{ "identifier": "EXL-2002", "source_pages": [1], "fields": {
+        "number": "EXL-2002", "name": "Example Term Cover", "insurer": "Example Life Assurance Ltd"
+      } }],
+      "evidence_fields": ["number", "name", "insurer"]
+    },
+    {
+      "id": "fd-conflicting-multipage", "document_type": "FD", "category": "Fixed Deposit (FD)",
+      "expected_review": true, "duplicate_detected": true, "identifier_field": "reference", "conflicting_fields": ["invested"],
+      "records": [{ "identifier": "7001", "source_pages": [1, 2], "fields": { "reference": "7001" } }],
+      "evidence_fields": ["reference"]
+    },
+    {
+      "id": "health-low-quality-ocr-transcript", "document_type": "HEALTH", "category": "Health",
+      "expected_review": true, "identifier_field": "number", "ocr_field_accuracy_case": true,
+      "records": [{ "identifier": "EH1001", "source_pages": [1], "fields": {
+        "number": "EH1001", "cover": 500000, "premium": 8400
+      } }],
+      "evidence_fields": ["cover", "premium"]
+    },
+    {
+      "id": "unknown-financial-layout", "document_type": "UNKNOWN", "category": "Unknown",
+      "expected_review": true, "unsupported": true, "identifier_field": null, "records": [], "evidence_fields": []
+    }
+  ]
+}

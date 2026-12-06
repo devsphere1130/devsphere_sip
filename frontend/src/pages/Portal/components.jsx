@@ -67,9 +67,16 @@ export function ErrorText({ message }) {
   return message ? <p className="portal-error" role="alert">{message}</p> : null;
 }
 
+function isBackdropEvent({ currentTarget, target, clientX, clientY }) {
+  if (target !== currentTarget) return false;
+  const { left, right, top, bottom } = currentTarget.getBoundingClientRect();
+  return clientX < left || clientX >= right || clientY < top || clientY >= bottom;
+}
+
 export function Modal({ title, onClose, children, wide = false }) {
   const id = useId();
   const dialog = useRef(null);
+  const backdropPressed = useRef(false);
   useEffect(() => {
     const node = dialog.current;
     if (!node.open) node.showModal();
@@ -78,6 +85,14 @@ export function Modal({ title, onClose, children, wide = false }) {
   return <dialog ref={dialog} className={'portal-dialog' + (wide ? ' portal-dialog--wide' : '')} aria-labelledby={id} onCancel={(event) => {
     event.preventDefault();
     onClose?.();
+  }} onPointerDown={(event) => {
+    backdropPressed.current = isBackdropEvent(event);
+  }} onPointerCancel={() => {
+    backdropPressed.current = false;
+  }} onClick={(event) => {
+    const pressedOutside = backdropPressed.current;
+    backdropPressed.current = false;
+    if (pressedOutside && isBackdropEvent(event)) onClose?.();
   }}>
     <div className="portal-panel-heading"><h2 id={id}>{title}</h2><button type="button" onClick={onClose} disabled={!onClose} aria-label="Close">✕</button></div>
     {children}

@@ -1,11 +1,13 @@
 from datetime import datetime
 from math import isfinite
 
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.response import Response
 
 from fund_analyzer.providers import ProviderError, fetch_amfi_latest
 
+from .financial_valuation import value_record
 from .models import Record
 from .views import PortalView
 
@@ -51,21 +53,28 @@ class HoldingValuations(PortalView):
         options = ValuationOptions(data=request.data)
         options.is_valid(raise_exception=True)
         member = self.member(account, options.validated_data.get('member'))
-        holdings = Record.objects.filter(account=account, kind=Record.Kind.HOLDING)
+        holdings = Record.objects.filter(account=account, kind=Record.Kind.HOLDING).select_related('document')
         if member:
             holdings = holdings.filter(member=member)
         holdings = list(holdings)
+        today = timezone.localdate()
+        def results(schemes):
+            return {row.pk: value_record(row, today, amfi_quote=schemes.get((row.data.get('isin') or '').strip().upper()))
+                    for row in holdings}
+
         if not any(row.data.get('isin') for row in holdings):
-            return Response({'valuations': {}})
+            return Response({'valuations': {}, 'results': results({})})
         try:
             schemes = matched_schemes(fetch_amfi_latest())
         except (ProviderError, ValueError, TypeError, KeyError):
-            return Response({'valuations': {}, 'notice': 'AMFI NAV is temporarily unavailable. Try refreshing NAV again later.'})
+            return Response({'valuations': {}, 'results': results({}),
+                             'notice': 'AMFI NAV is temporarily unavailable. Try refreshing NAV again later.'})
         valuations = {}
         for row in holdings:
             selected = schemes.get((row.data.get('isin') or '').strip().upper())
             if not selected:
                 continue
             reported, scheme = selected
-            valuations[row.id] = {'latest_nav': scheme['nav'], 'nav_date': reported, 'latest_nav_source': 'AMFI'}
-        return Response({'valuations': valuations})
+            if reported <= today:
+                valuations[row.id] = {'latest_nav': scheme['nav'], 'nav_date': reported, 'latest_nav_source': 'AMFI'}
+        return Response({'valuations': valuations, 'results': results(schemes)})
