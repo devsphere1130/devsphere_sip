@@ -3,20 +3,13 @@ import { portalRequest } from './api.js';
 import { AccountTypeBadge, Badge, ErrorText, Field, Modal, PasswordInput, Select, Table } from './components.jsx';
 import { Details, HoldingTable } from './Portfolio.jsx';
 import { agreesWithSelection } from './documentType.js';
-import { INVESTMENT_DETAILS, POLICY_DETAILS, SCHEMAS } from './recordSchemas.js';
+import { POLICY_DETAILS, SCHEMAS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues } from './recordSchemas.js';
 import { currentAmount, valuationFields, valuationMoney } from './valuation.js';
-import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup } from './data.js';
+import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup, toCalendarDate } from './data.js';
 
 const purchaseDate = 'Purchase date';
 const minDate = '0001-01-01';
 const maxDate = '9999-12-31';
-
-const investmentFields = [
-  ['name', 'Investment / Product Name', 'text', true], ['institution', 'Financial institution / AMC / Bank'],
-  ['reference', 'Account reference'], ['investment_date', 'Investment date', 'date'],
-  ['invested', 'Invested amount (₹)', 'number'], ['value', 'Recorded statement value (₹)', 'number'],
-  ['maturity_date', 'Maturity date', 'date'],
-];
 
 const policyFields = [
   ['name', 'Product / Plan Name', 'text', true], ['number', 'Policy Number', 'text', true],
@@ -32,11 +25,15 @@ const goalFields = [
 ];
 
 // Detail fields per policy type and investment category come from the shared schemas.
-const investmentExtras = INVESTMENT_DETAILS;
 const policyExtras = POLICY_DETAILS;
 
 const kindNames = { holding: 'Mutual Fund CAS', policy: 'Insurance Policy', investment: 'Investment', goal: 'Financial Goal' };
 const policyPageForType = (type) => 'insurance-' + policyGroup({ data: { policy_type: type } });
+const mutualFundIdentity = (data) => ({
+  isin: (data.details?.ISIN ?? '').trim().toUpperCase(),
+  folio: (data.reference || data.details?.['Folio number'] || data.details?.Folio || '').replace(/\s+/g, '').toUpperCase(),
+  name: (data.name ?? '').trim().toLowerCase(),
+});
 
 // optional: no field is required (an extracted record the user has not ticked must not block the form).
 function DataFields({ fields, values, prefix = '', optional = false }) {
@@ -44,6 +41,7 @@ function DataFields({ fields, values, prefix = '', optional = false }) {
     ? <Select key={key} name={prefix + key} label={label} choices={[['', 'Select…'], ...options(type)]}
       defaultValue={values[key] ?? ''} required={required} />
     : <Field key={key} name={prefix + key} label={label} defaultValue={values[key] ?? ''} required={required}
+      placeholder={key === 'Statement NAV' ? 'Pending' : undefined}
       type={type} maxLength={type === 'text' ? 250 : undefined}
       min={type === 'date' ? minDate : type === 'number' ? (key === 'target' ? '0.01' : 0) : undefined}
       max={type === 'date' ? maxDate : undefined}
@@ -60,25 +58,18 @@ function readDetailFields(form, fields, prefix = '') {
   return Object.fromEntries(Object.entries(readFields(form, fields, prefix)).map(([key, value]) => [key, value ?? '']));
 }
 
+function investmentFormDetails(category, details = {}) {
+  const terms = new Map(valuationFields('investment', category));
+  return investmentDetailNames(category, details, [...terms.keys()]).map((name) => {
+    const choices = terms.get(name);
+    return [name, name, choices ? [...new Set([...choices, details[name]].filter(Boolean))] : isDateDetail(name) ? 'date' : 'text'];
+  });
+}
+
 function reviewDetailFields(kind, values, categoryName) {
-  const configured = kind === 'policy' ? (POLICY_DETAILS[values.policy_type] ?? []) : (INVESTMENT_DETAILS[categoryName] ?? []);
-  return [...new Set([...configured, ...Object.keys(values.details ?? {})])]
-    .map((name) => [name, name, isDateDetail(name) ? 'date' : 'text']);
-}
-
-function isCalendarDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < minDate || value > maxDate) return false;
-  const date = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-
-// Older detail dates were typed as free text (usually DD-MM-YYYY); convert them for the date picker.
-function toCalendarDate(value) {
-  const text = String(value ?? '').trim();
-  if (isCalendarDate(text)) return text;
-  const match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text);
-  const iso = match ? `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}` : '';
-  return isCalendarDate(iso) ? iso : '';
+  if (kind === 'investment') return investmentFormDetails(categoryName, values.details);
+  const configured = POLICY_DETAILS[values.policy_type] ?? [];
+  return [...new Set([...configured, ...Object.keys(values.details ?? {})])].map((name) => [name, name, isDateDetail(name) ? 'date' : 'text']);
 }
 
 function categoryChoices(categories, kind, row) {
@@ -130,26 +121,28 @@ function GoalAssignments({ investments, row, member, account, selected, setSelec
 }
 
 export function RecordForm({ kind, row, account, initialMember, policyPage, categories: initialCategories, investments, prefix, onClose, onSaved }) {
-  const values = row?.data ?? {};
+  const recordData = row?.data ?? {};
   const policyTypes = !row && policyPage?.startsWith('insurance-')
     ? POLICY_TYPES.filter((type) => policyPageForType(type) === policyPage) : POLICY_TYPES;
   const [member, setMember] = useState(row?.member ?? initialMember ?? null);
   const [category, setCategory] = useState(row?.category || '');
-  const [policyType, setPolicyType] = useState(values.policy_type ?? (policyPage === 'insurance-general' ? '' : policyTypes[0]));
-  const [payment, setPayment] = useState({ premium: values.premium ?? '', frequency: values.frequency ?? 'Yearly' });
+  const [policyType, setPolicyType] = useState(recordData.policy_type ?? (policyPage === 'insurance-general' ? '' : policyTypes[0]));
+  const [payment, setPayment] = useState({ premium: recordData.premium ?? '', frequency: recordData.frequency ?? 'Yearly' });
   const [selected, setSelected] = useState(row?.investments ?? []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const master = useCurrentCategories(initialCategories, kind !== 'policy');
   const categories = master.categories;
   const choices = categoryChoices(categories, kind, row);
-  const categoryName = categories.find((item) => item.id === Number(category))?.name ?? row?.category_name;
-  const fields = kind === 'policy' ? policyFields : kind === 'goal' ? goalFields : investmentFields;
-  const extraNames = kind === 'policy' && policyType ? (policyExtras[policyType] ?? ['Insured persons / details', 'Additional coverage notes'])
-    : kind === 'investment' ? (investmentExtras[categoryName] ?? []) : [];
+  const categoryName = categories.find((item) => item.id === Number(category))?.name
+    ?? (Number(category) === row?.category ? row.category_name : undefined);
+  const values = kind === 'investment' ? investmentValues(categoryName, recordData) : recordData;
+  const fields = kind === 'policy' ? policyFields : kind === 'goal' ? goalFields : investmentFields(categoryName, values);
+  const extraNames = kind === 'policy' && policyType ? (policyExtras[policyType] ?? ['Insured persons / details', 'Additional coverage notes']) : [];
   const details = values.details ?? {};
   const terms = new Map(valuationFields(kind, categoryName, policyType));
-  const extra = [...new Set([...extraNames, ...terms.keys(), ...Object.keys(details)])].map((name) => {
+  const extra = kind === 'investment' ? (categoryName ? investmentFormDetails(categoryName, details) : [])
+    : [...new Set([...extraNames, ...terms.keys(), ...Object.keys(details)])].map((name) => {
     const choices = terms.get(name);
     const options = choices && [...new Set([...choices, details[name]].filter(Boolean))];
     return [name, name, options ?? (isDateDetail(name) ? 'date' : 'text')];
@@ -177,11 +170,13 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
     const form = new FormData(event.currentTarget);
     const data = { ...readFields(form, fields), notes: form.get('notes') };
     if (kind === 'policy') data.policy_type = policyType;
-    if (extra.length) {
+    if (extra.length || kind === 'investment') {
       data.details = readDetailFields(form, extra, 'detail:');
       Object.entries(legacyDates).forEach(([name, value]) => { if (!data.details[name]) data.details[name] = value; });
+      if (kind === 'investment') investmentDetailsAfterEdit(categoryName, values, data, data.details);
       data.details = Object.fromEntries(Object.entries(data.details).filter(([, value]) => value !== ''));
     }
+    if (kind === 'investment' && recordData.source_pages) data.source_pages = recordData.source_pages;
     if (showLedger) data.ppf_transactions = form.get('ppf_transactions');
     setError('');
     setBusy(true);
@@ -210,7 +205,7 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
       {kind === 'policy' && <Details entries={[
         ['Annualised Premium', annualised], ['Verification', <Badge tone="gold">Unverified</Badge>],
       ]} />}
-      {extra.length > 0 && <fieldset><legend>{kind === 'policy' ? 'Policy details' : categoryName + ' Details'}</legend>
+      {extra.length > 0 && <fieldset key={kind === 'investment' ? categoryName : kind}><legend>{kind === 'policy' ? 'Policy details' : categoryName + ' Details'}</legend>
         <DataFields fields={extra} values={detailValues} prefix="detail:" />
         {Object.entries(legacyDates).map(([name, value]) => <small key={name}>{name} was saved as {value}. Select a date to replace it.</small>)}
       </fieldset>}
@@ -242,6 +237,7 @@ function ExtractionNotes({ draft, kind, categoryName }) {
           : 'Document type not recognised.'}
       {agrees === false && ' This differs from the upload type you chose; check you picked the right document.'}
     </small>
+    {draft.retainedPdfText && <p>Used the PDF text where available to preserve the printed units and NAV.</p>}
     {findings.length > 0 && <details><summary>{findings.length} check{findings.length === 1 ? '' : 's'} to review</summary>
       <ul>{findings.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
   </div>;
@@ -250,6 +246,8 @@ function ExtractionNotes({ draft, kind, categoryName }) {
 // One extracted policy or investment: status, pages, issues, editable fields, extracted details and evidence.
 function RecordReview({ index, values, fields, kind, categoryName, done, busy, match, approved, onApprove }) {
   const needsReview = values.status === 'NEEDS_REVIEW';
+  const formValues = kind === 'investment' ? investmentValues(categoryName, values) : values;
+  const formFields = kind === 'investment' ? investmentFields(categoryName, formValues) : fields;
   const detailFields = reviewDetailFields(kind, values, categoryName);
   return <fieldset className="portal-record-review" disabled={done || busy}>
     <legend>{index + 1}. {values.name || values.number || values.reference || 'Review record'}</legend>
@@ -260,9 +258,9 @@ function RecordReview({ index, values, fields, kind, categoryName, done, busy, m
     </div>
     {values.issues?.length > 0 && <ul className="portal-record-issues">{values.issues.map((issue, item) => <li key={item}>{issue}</li>)}</ul>}
     {match && <p className="portal-record-match">Already in the portfolio as {match.data.name}. Importing updates that record; its earlier values are kept in its history.</p>}
-    <DataFields fields={fields} values={values} prefix={index + ':'} optional={!approved} />
+    <DataFields fields={formFields} values={formValues} prefix={index + ':'} optional={!approved} />
     {detailFields.length > 0 && <div className="portal-record-details"><strong>Category-specific details</strong>
-      <DataFields fields={detailFields} values={values.details ?? {}} prefix={index + ':detail:'} optional />
+      <DataFields fields={detailFields} values={formValues.details ?? {}} prefix={index + ':detail:'} optional />
     </div>}
     {values.evidence && <details><summary>Evidence ({Object.keys(values.evidence).length} fields)</summary>
       <ul className="portal-record-evidence">{Object.entries(values.evidence).map(([field, item]) => <li key={field}>
@@ -299,7 +297,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   const categories = master.categories;
   const activeName = categories.find((item) => item.id === Number(category))?.name;
   const holding = kind === 'holding';
-  const fields = kind === 'policy' ? [['policy_type', 'Policy Category', POLICY_TYPES, true], ...policyFields] : investmentFields;
+  const fields = kind === 'policy' ? [['policy_type', 'Policy Category', POLICY_TYPES, true], ...policyFields] : [];
   const canExtract = Boolean(file && (kind !== 'investment' || (category && !master.loading && !master.error))
     && (account.role !== 'family' || member));
   const [storageOn, setStorageOn] = useState(false);
@@ -309,6 +307,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   // Policies and investments are approved record by record; imported ones lock while the rest stay open.
   const [approved, setApproved] = useState({});
   const [imported, setImported] = useState(() => new Set());
+  const extractionLocked = busy || imported.size > 0;
   const [existing, setExisting] = useState([]);
   const [lastResult, setLastResult] = useState(null);
   const [storedFile, setStoredFile] = useState(null);
@@ -326,8 +325,18 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   }, [draft?.fingerprint, member, holding, kind, prefix]);
 
   const sameId = (a, b) => Boolean(a) && String(a).replace(/[^0-9A-Za-z]/g, '').toUpperCase() === String(b ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
-  const matchFor = (row) => existing.find((record) => (kind === 'policy' ? sameId(row.number, record.data.number)
-    : sameId(row.reference, record.data.reference) && record.category === (Number(category) || null)));
+  function matchFor(row) {
+    if (kind === 'policy') return existing.find((record) => sameId(row.number, record.data.number));
+    const categoryRecords = existing.filter((record) => record.category === (Number(category) || null));
+    if (activeName !== 'Mutual Funds') return categoryRecords.find((record) => sameId(row.reference, record.data.reference));
+    const identity = mutualFundIdentity(row);
+    const matches = categoryRecords.filter(({ data }) => {
+      const fund = mutualFundIdentity(data);
+      const sameScheme = identity.isin && fund.isin ? identity.isin === fund.isin : identity.name === fund.name;
+      return sameScheme && (!identity.folio || !fund.folio || identity.folio === fund.folio);
+    });
+    if (matches.length === 1 && mutualFundIdentity(matches[0].data).folio === identity.folio) return matches[0];
+  }
 
   useEffect(() => {
     if (passwordOpen && !busy && !draft) passwordInput.current?.focus();
@@ -356,7 +365,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
 
   async function extract(event, forceScan = false) {
     event.preventDefault();
-    if (!canExtract || busy) return;
+    if (!canExtract || extractionLocked) return;
     setBusy(true);
     setScanRequested(forceScan);
     setProgress('');
@@ -414,12 +423,21 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
         .map(({ initial, index }) => {
           const { status: rowStatus, issues, evidence, schema, candidate_index: candidateIndex, ...values } = initial;
           const detailFields = reviewDetailFields(kind, initial, activeName);
+          const formValues = kind === 'investment' ? investmentValues(activeName, values) : values;
+          const formFields = kind === 'investment' ? investmentFields(activeName, formValues) : fields;
+          const submitted = readFields(form, formFields, index + ':');
+          const details = readDetailFields(form, detailFields, index + ':detail:');
+          if (kind === 'investment') {
+            investmentDetailsAfterEdit(activeName, formValues, submitted, details);
+          }
+          const initialMatch = matchFor(initial);
+          const editedMatch = initialMatch && matchFor({ ...values, ...submitted, details });
           return {
-            ...values, ...readFields(form, fields, index + ':'),
-            ...(detailFields.length ? { details: readDetailFields(form, detailFields, index + ':detail:') } : {}),
+            ...values, ...submitted,
+            ...(detailFields.length ? { details } : {}),
             ...(draft.attemptId ? { candidate_index: candidateIndex ?? index } : {}),
             ...(rowStatus === 'NEEDS_REVIEW' ? { review_status: 'confirmed' } : {}),
-            ...(matchFor(initial) ? { update_existing: true } : {}),
+            ...(initialMatch && editedMatch?.id === initialMatch.id ? { update_existing: true } : {}),
           };
         });
     if (!rows.length) {
@@ -494,17 +512,17 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
         setDraft(null);
         setError('');
         setScanRequested(false);
-      }} disabled={busy} />
+      }} disabled={extractionLocked} />
       {account.role === 'family' && !member && <small>Select the family member whose name is on the document.</small>}
       {kind === 'investment' && <Select label="Investment category" choices={categoryChoices(categories, kind)}
-        value={category} onChange={(event) => { setCategory(event.target.value); setDraft(null); }} disabled={busy || master.loading || Boolean(master.error)} />}
+        value={category} onChange={(event) => { setCategory(event.target.value); setDraft(null); }} disabled={extractionLocked || master.loading || Boolean(master.error)} />}
       {kind === 'investment' && !master.loading && !master.error && !categories.some((item) => item.kind === kind) && <p>No active categories available.</p>}
       {kind === 'holding' && <p>Choose the account holder’s Consolidated Account Statement (CAS) with scheme names and closing unit balances. Image-only pages are scanned in your browser.</p>}
       <div className="portal-drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
         event.preventDefault();
-        if (!busy) chooseFile(event.dataTransfer.files[0]);
+        if (!extractionLocked) chooseFile(event.dataTransfer.files[0]);
       }}>
-        <Field label="Choose or drop a PDF (up to 10 MB)" type="file" accept=".pdf,application/pdf" disabled={busy}
+        <Field label="Choose or drop a PDF (up to 10 MB)" type="file" accept=".pdf,application/pdf" disabled={extractionLocked}
           onChange={(event) => chooseFile(event.target.files[0])} />
         {file && <small>{file.name}</small>}
       </div>
@@ -514,10 +532,13 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
       </Field> : <div><button type="button" onClick={() => setPasswordOpen(true)} disabled={busy}>Add PDF password</button></div>}
       {passwordOpen && <small>The password opens the PDF in your browser.</small>}
       <div className="portal-actions">
-        {draft?.canRescan ? <button type="button" disabled={!canExtract || busy} onClick={(event) => extract(event, true)}>Rescan PDF</button>
-          : <button className="portal-primary" disabled={!canExtract || busy}>
-            {busy && !draft ? scanRequested ? 'Rescanning PDF…' : 'Extracting PDF…'
-              : passwordOpen && !draft ? scanRequested ? 'Unlock & Rescan PDF' : 'Open & Extract PDF' : 'Extract PDF'}
+        {!draft?.canRescan && <button className="portal-primary" disabled={!canExtract || extractionLocked}>
+          {busy && !draft ? scanRequested ? 'Scanning PDF…' : 'Extracting PDF…'
+            : passwordOpen && !draft ? scanRequested ? 'Unlock & Scan PDF' : 'Open & Extract PDF' : 'Extract PDF'}
+        </button>}
+        {(!draft || draft.canRescan) && !(passwordOpen && scanRequested) &&
+          <button type="button" disabled={!canExtract || extractionLocked} onClick={(event) => extract(event, true)}>
+            {draft ? 'Rescan PDF' : 'Scan PDF'}
           </button>}
       </div>
       {progress && <p role="status">{progress}</p>}
@@ -528,13 +549,13 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     {draft?.rows.length > 0 && <form className="portal-form" onSubmit={confirm}>
       <Badge tone="gold">Document-extracted · Unverified</Badge>
       <ExtractionNotes draft={draft} kind={kind} categoryName={activeName} />
-        <div className="portal-actions"><button type="button" disabled={!file || busy}
+        <div className="portal-actions"><button type="button" disabled={!file || extractionLocked}
           onClick={() => extract({ preventDefault() {} }, scanRequested)}>Retry extraction from this PDF</button></div>
       {holding ? <>
         <h3>Review extracted holdings</h3>
         {draft.scannedPages > 0 && <p>Check the scanned scheme names, ISINs, units, and NAV against the PDF. You can correct the fields in the table.</p>}
         <HoldingTable rows={draft.rows.map((data, index) => ({ id: index, data, member, document_name: file.name }))}
-          account={account} disabled={busy} onFieldChange={draft.scannedPages > 0 ? editScannedField : undefined} />
+          account={account} disabled={busy} onFieldChange={draft.scannedPages > 0 || flagged > 0 ? editScannedField : undefined} />
         <p>Statement value uses the closing units and statement NAV. Latest values and changes show Pending when the latest NAV is unavailable.</p>
         {draft.candidate?.aggregated && <SchemeSummary schemes={draft.candidate.aggregated} folios={draft.rows.length} />}
         {flagged > 0 && <label className="portal-check"><input type="checkbox" checked={reviewConfirmed} disabled={busy}

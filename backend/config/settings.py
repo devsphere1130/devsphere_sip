@@ -64,7 +64,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 
 DATABASES = {
     'default': dj_database_url.config(
-        default=os.getenv('DATABASE_URL', 'postgres://postgres:root@localhost:5432/dev_sip'),
+        default=os.getenv('DATABASE_URL', 'postgres://postgres:root@localhost:5432/mns_db'),
         conn_max_age=60,
     )
 }

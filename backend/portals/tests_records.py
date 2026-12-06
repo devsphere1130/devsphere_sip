@@ -174,6 +174,48 @@ class RecordImportTests(APITestCase):
         self.assertEqual(other_category.status_code, 201, other_category.data)
         self.assertEqual(Record.objects.filter(kind='investment').count(), 3)
 
+    def test_mutual_fund_investments_use_scheme_and_folio(self):
+        self.sign_in(self.individual)
+        category = Category.objects.get(kind='investment', name='Mutual Funds')
+        first = {'name': 'Example Mid Cap Fund', 'reference': '123/01', 'details': {'ISIN': 'INF123456789'}, 'value': 1000}
+        another_folio = {**first, 'reference': '123/02'}
+        another_scheme = {**first, 'name': 'Example Flexi Cap Fund', 'details': {'ISIN': 'INF987654321'}}
+        imported = self.import_rows('investment', [first, another_folio, another_scheme], category=category.pk)
+        self.assertEqual((imported.status_code, imported.data.get('created')), (201, 3), imported.data)
+
+        duplicate = self.import_rows('investment', [first, {**first, 'reference': '123 / 01'}], category=category.pk)
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn('folio', str(duplicate.data))
+        self.assertEqual(Record.objects.filter(category=category).count(), 3)
+
+        updated = self.import_rows('investment', [{**first, 'name': 'Renamed Scheme', 'value': 1200, 'update_existing': True}],
+                                   category=category.pk, label='new-statement')
+        self.assertEqual((updated.status_code, updated.data.get('updated')), (201, 1), updated.data)
+        records = {record.data['name']: record.data for record in Record.objects.filter(category=category)}
+        self.assertEqual(records['Renamed Scheme']['value'], 1200)
+        self.assertEqual(records['Example Mid Cap Fund']['value'], 1000)
+        self.assertEqual(records['Example Flexi Cap Fund']['value'], 1000)
+
+        missing_folio = {**first, 'reference': '', 'update_existing': True}
+        refused = self.import_rows('investment', [missing_folio], category=category.pk, label='missing-folio')
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn('could match an existing investment', str(refused.data))
+
+    def test_mutual_fund_import_can_match_a_legacy_folio_detail(self):
+        self.sign_in(self.individual)
+        category = Category.objects.get(kind='investment', name='Mutual Funds')
+        legacy = Record.objects.create(account=self.individual, kind='investment', category=category, data={
+            'name': 'Example Fund', 'details': {'Folio': '456 / 01', 'ISIN': 'INF123456789'}, 'value': 1000,
+        })
+        updated = self.import_rows('investment', [{
+            'name': 'Example Fund', 'reference': '456/01', 'details': {'ISIN': 'INF123456789'},
+            'value': 1250, 'update_existing': True,
+        }], category=category.pk)
+        self.assertEqual((updated.status_code, updated.data.get('updated')), (201, 1), updated.data)
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.data['value'], 1250)
+        self.assertEqual(Record.objects.filter(category=category).count(), 1)
+
     def test_extraction_attempt_cannot_be_approved_under_another_category(self):
         self.sign_in(self.individual)
         deposit = {'name': 'Fixed Deposit 4001', 'reference': '4001', 'invested': 100000}

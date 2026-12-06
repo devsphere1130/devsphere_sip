@@ -5,6 +5,9 @@
 // Schemas are chosen only by the built-in policy types and system investment category names. A category an
 // admin adds later gets the generic schema: adding a name never creates new fields or calculations.
 
+import { toCalendarDate } from './data.js';
+import { parsePlainNumber } from './financialValues.js';
+
 const PURCHASE_DATE = 'Purchase date';
 
 export const POLICY_DETAILS = {
@@ -18,7 +21,7 @@ export const POLICY_DETAILS = {
 };
 
 export const INVESTMENT_DETAILS = {
-  'Mutual Funds': ['Scheme name', 'AMC name', 'Folio number', 'Scheme category', 'Units', 'Purchase NAV', 'Current NAV'],
+  'Mutual Funds': ['Scheme name', 'AMC name', 'Folio number', 'ISIN', 'Scheme category', 'Units', 'Statement NAV', 'Statement date', 'Purchase NAV', 'Current NAV'],
   'Fixed Deposit (FD)': ['FD reference number', 'Principal amount', 'Interest rate (%)', 'Start date', 'Interest payout frequency', 'Maturity amount', 'Statement date'],
   'Kisan Vikas Patra (KVP)': ['Certificate number', 'Post office', 'Purchase amount', PURCHASE_DATE, 'Maturity amount'],
   'Public Provident Fund (PPF)': ['PPF account reference', 'Account opening date', 'Financial year', 'Total deposits', 'Current balance', 'Interest rate (%)', 'Interest rate effective date', 'Statement date'],
@@ -26,6 +29,88 @@ export const INVESTMENT_DETAILS = {
   Bonds: ['Issuer', 'ISIN', 'Face value', 'Quantity', 'Coupon rate (%)', 'Credit rating', 'Statement date'],
   'Pension Schemes': ['Pension scheme name', 'PRAN / Account reference', 'Contribution amount', 'Contribution frequency', 'Total contributions', 'Expected retirement date'],
 };
+
+const INVESTMENT_FIELDS = [
+  ['name', 'Investment / Product Name', 'text', true], ['institution', 'Financial institution / AMC / Bank'],
+  ['reference', 'Account reference'], ['investment_date', 'Investment date', 'date'],
+  ['invested', 'Invested amount (₹)', 'number'], ['value', 'Recorded statement value (₹)', 'number'],
+  ['maturity_date', 'Maturity date', 'date'],
+];
+
+const CERTIFICATE_FORM = {
+  labels: { name: 'Certificate name', institution: 'Post office', reference: 'Certificate number', investment_date: 'Purchase date', invested: 'Purchase amount (₹)' },
+  aliases: { 'Post office': 'institution', 'Certificate number': 'reference', 'Purchase date': 'investment_date', 'Purchase amount': 'invested' },
+};
+
+const INVESTMENT_FORMS = new Map(Object.entries({
+  'Mutual Funds': {
+    labels: { name: 'Scheme name', institution: 'AMC name', reference: 'Folio number', investment_date: null, maturity_date: null },
+    aliases: { 'Scheme name': 'name', 'AMC name': 'institution', 'Folio number': 'reference', Folio: 'reference' },
+  },
+  'Fixed Deposit (FD)': {
+    labels: { name: 'Deposit name', institution: 'Bank / Institution', reference: 'FD reference number', investment_date: 'Start date', invested: 'Principal amount (₹)' },
+    aliases: { 'FD reference number': 'reference', 'Start date': 'investment_date', 'Principal amount': 'invested' },
+  },
+  'Kisan Vikas Patra (KVP)': CERTIFICATE_FORM,
+  'National Savings Certificate (NSC)': CERTIFICATE_FORM,
+  'Public Provident Fund (PPF)': {
+    labels: { name: 'PPF account name', reference: 'PPF account reference', investment_date: 'Account opening date', invested: 'Total deposits (₹)', value: 'Current balance (₹)', maturity_date: null },
+    aliases: { 'PPF account reference': 'reference', 'Account opening date': 'investment_date', 'Total deposits': 'invested', 'Current balance': 'value' },
+  },
+  'Pension Schemes': {
+    labels: { name: 'Pension scheme name', institution: 'Provider', reference: 'PRAN / Account reference', invested: 'Total contributions (₹)', maturity_date: 'Expected retirement date' },
+    aliases: { 'Pension scheme name': 'name', 'PRAN / Account reference': 'reference', 'Total contributions': 'invested', 'Expected retirement date': 'maturity_date' },
+  },
+  Bonds: {
+    labels: { name: 'Bond name', institution: 'Issuer' },
+    aliases: { Issuer: 'institution' },
+  },
+}));
+
+const present = (value) => value != null && value !== '';
+
+export function investmentValues(category, data) {
+  const values = { ...data };
+  for (const [label, key] of Object.entries(INVESTMENT_FORMS.get(category)?.aliases ?? {})) {
+    const alias = data.details?.[label];
+    if (present(values[key]) || !present(alias)) continue;
+    const [, , type] = INVESTMENT_FIELDS.find(([field]) => field === key);
+    if (type === 'number') {
+      const amount = parsePlainNumber(String(alias).trim());
+      if (Number.isFinite(amount) && amount >= 0) values[key] = amount;
+    } else if (type === 'date') {
+      const date = toCalendarDate(alias);
+      if (date) values[key] = date;
+    } else {
+      values[key] = alias;
+    }
+  }
+  return values;
+}
+
+export function investmentFields(category, values = {}) {
+  const labels = INVESTMENT_FORMS.get(category)?.labels ?? {};
+  return INVESTMENT_FIELDS.filter(([key]) => labels[key] !== null || present(values[key]))
+    .map(([key, label, ...settings]) => [key, labels[key] ?? label, ...settings]);
+}
+
+export function investmentDetailNames(category, details = {}, extraNames = []) {
+  const aliases = INVESTMENT_FORMS.get(category)?.aliases ?? {};
+  const configured = Object.hasOwn(INVESTMENT_DETAILS, category) ? INVESTMENT_DETAILS[category] : [];
+  return [...new Set([...configured, ...extraNames, ...Object.keys(details)])].filter((label) => !Object.hasOwn(aliases, label));
+}
+
+// Keep legacy aliases in saved records and update them when their shared field is edited.
+export function investmentDetailsAfterEdit(category, values, fields, details) {
+  const aliases = INVESTMENT_FORMS.get(category)?.aliases ?? {};
+  for (const [label, key] of Object.entries(aliases)) {
+    const original = values.details?.[label];
+    if (original == null) continue;
+    const edited = fields[key];
+    details[label] = String(values[key] ?? '') === String(edited ?? '') ? original : String(edited ?? '');
+  }
+  return details;
+}
 
 const POLICY_CORE = ['name', 'number', 'insurer', 'cover', 'premium', 'frequency'];
 
@@ -40,6 +125,7 @@ export const SCHEMAS = {
   'inv.kvp.v1': { kind: 'investment', label: 'KVP', category: 'Kisan Vikas Patra (KVP)', required: ['reference', 'invested', 'investment_date'] },
   'inv.nsc.v1': { kind: 'investment', label: 'NSC', category: 'National Savings Certificate (NSC)', required: ['reference', 'invested', 'investment_date'] },
   'inv.bond.v1': { kind: 'investment', label: 'Bonds', category: 'Bonds', required: ['name', 'reference'] },
+  'inv.pension.v1': { kind: 'investment', label: 'Pension Scheme', category: 'Pension Schemes', required: ['name', 'reference'] },
   'inv.generic.v1': { kind: 'investment', label: 'Other investment', category: null, required: ['name'] },
   'ins.generic.v1': { kind: 'policy', label: 'Insurance policy (type unknown)', types: [], required: POLICY_CORE },
 };

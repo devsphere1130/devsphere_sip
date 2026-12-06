@@ -531,7 +531,7 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
           ['Current Value', currentTotalLabel(investments)], ['Categories', new Set(investments.map((row) => row.category)).size],
         ]} />
         <Panel title="Investment Listing"><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all />
-          <InvestmentTable rows={investments} showOwner owner={ownerName} onView={setDetail} /></Panel>
+          <InvestmentTable rows={investments} showOwner listing owner={ownerName} onView={setDetail} /></Panel>
         <Panel title="Investment Documents"><DocumentTable documents={docs} accountById={byId} /></Panel>
       </>;
       break;

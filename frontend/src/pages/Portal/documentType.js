@@ -18,6 +18,7 @@ export const DOCUMENT_TYPES = {
   FD: { label: 'Fixed Deposit', kind: 'investment', category: 'Fixed Deposit (FD)' },
   NSC: { label: 'NSC', kind: 'investment', category: 'National Savings Certificate (NSC)' },
   BONDS: { label: 'Bonds', kind: 'investment', category: 'Bonds' },
+  PENSION: { label: 'Pension Scheme', kind: 'investment', category: 'Pension Schemes' },
   UNKNOWN: { label: 'Unknown', kind: null },
 };
 
@@ -89,6 +90,11 @@ const SIGNALS = {
     [/coupon(?:\s+rate)?/gi, 2, 'Coupon'],
     [/face\s+value/gi, 2, 'Face value'],
     [/sovereign\s+gold\s+bond/gi, 3, 'Sovereign Gold Bond'],
+  ],
+  PENSION: [
+    [/\b(?:national pension system|pension scheme)\b/gi, 3, 'Pension scheme'],
+    [/\bPRAN\b/gi, 3, 'PRAN'],
+    [/\b(?:pension fund manager|retirement date)\b/gi, 2, 'Pension account details'],
   ],
 };
 

@@ -200,6 +200,28 @@ describe('CAS holdings parser (cas-holdings-v2)', () => {
     expect(parseCas(withClosing).holdings[0]).toMatchObject({ units: 85, statement_nav: null });
   });
 
+  it('reads an uncoded scheme heading and inline closing fields separately from a dated closing transaction', () => {
+    const lines = [
+      'Consolidated Account Statement',
+      'Statement Period: 01-04-2025 to 30-06-2026 | Statement Date: 01-07-2026',
+      'Example Mutual Fund',
+      'Example Flexi Cap Fund - Direct Plan - Growth',
+      `Folio No: 111 / 01 ISIN: ${AXIS_DG} Registrar: CAMS`,
+      '01-06-2026 SIP Purchase 5,000.00 3.512 1,423.69 3.512',
+      '30-06-2026 Closing Balance 1,965.80 75.578',
+    ];
+    expect(parseCas([lines.join('\n')]).holdings).toEqual([]);
+    lines.push('Closing Unit Balance: 75.578 NAV: Rs. 1,965.80 Market Value: Rs. 1,48,562.35');
+    const { holdings } = parseCas([lines.join('\n')]);
+    expect(holdings).toHaveLength(1);
+    expect(holdings[0]).toMatchObject({
+      name: 'Example Flexi Cap Fund - Direct Plan - Growth',
+      amc: 'Example Mutual Fund', folio: '111/01', isin: AXIS_DG,
+      units: 75.578, statement_nav: 1965.8, statement_date: '2026-07-01', status: 'OK',
+      evidence: { market_value: { page: 1, value: 148562.35 } },
+    });
+  });
+
   it('ignores zero, negative and malformed closing balances', () => {
     const sections = ['0.000', '-5.000', 'N/A'].map((closing) => scheme({ name: 'Axis Focused Fund - Regular Plan - Growth', isin: AXIS_RG, closing }));
     expect(parseCas(statement(...sections)).holdings).toEqual([]);

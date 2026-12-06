@@ -112,11 +112,11 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
     case 'reports':
       content = <div className="portal-report">
         {family && <p>{member ? memberName(account, member) : 'Entire Family'}</p>}
-        <Overview account={account} rows={rows} documents={documents} go={go} report />
+        <Overview account={account} rows={rows} documents={documents} go={go} member={member} preview={readonly} report />
       </div>;
       break;
     default:
-      content = <Overview account={account} rows={rows} documents={documents} go={go}
+      content = <Overview account={account} rows={rows} documents={documents} go={go} member={member} preview={readonly}
         onUpload={canUpload('mutual') ? () => upload('holding') : undefined} />;
   }
   return <>

@@ -85,6 +85,9 @@
 .portal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .portal-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px; }
 .portal-account-card { padding: 15px; display: grid; gap: 10px; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.portal-goal-card { position: relative; isolation: isolate; }
+.portal-goal-card-view::after { content: ''; position: absolute; inset: 0; z-index: 1; }
+.portal-goal-card .portal-actions > button:not(.portal-goal-card-view) { position: relative; z-index: 2; }
 .portal-hero {
   background: linear-gradient(122deg, var(--p-navy), var(--p-navy-light)); color: white;
   padding: 22px; border-radius: 15px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;

@@ -20,7 +20,10 @@ import { parseDate } from './statementText.js';
 
 export const CAS_SCHEMA_VERSION = 'cas-holdings-v2';
 
-const closingUnits = /\bClosing\s*(?:(?:Unit\s*)?Balance|Units)\s*[:=]?\s*([\d,]+(?:\.\d+)?)/i;
+// A dated transaction row can say "Closing Balance" before the NAV and running balance.
+const closingUnits = /(?:\bClosing\s*(?:Unit\s*Balance|Units)|^Closing\s*Balance)\s*[:=]?\s*([\d,]+(?:\.\d+)?)/i;
+const inlineNav = /^NAV\s*[:=]\s*(?:₹|Rs\.?\s*)?\s*(\d[\d,]*(?:\.\d+)?)/i;
+const closingMarketValue = /\bMarket\s+Value\s*[:=]\s*(?:₹|Rs\.?\s*)?\s*(\d[\d,]*(?:\.\d+)?)/i;
 const schemeLabel = /^Scheme(?:\s+Name)?\s*[:=]\s*/i;
 const valuationNav = /^(?:(?:Closing|Statement|Valuation)\s*NAV|NAV\s+(?:as\s+of|as\s+on|on)\s+\d{1,2}[-/.]\d{1,2}[-/.]\d{4})(?:\s*\(₹\))?\s*[:=]?\s*(?:₹|Rs\.?\s*)?\s*(\d[\d,]*(?:\.\d+)?)/i;
 const folioPattern = /Folio\s*(?:No\.?|Number)?\s*[:=]?\s*([0-9][0-9A-Z-]*(?:\s*\/\s*[0-9A-Z]+)?)/i;
@@ -54,14 +57,15 @@ function pageLines(pages) {
 }
 
 function statementInfo(text) {
-  const period = new RegExp(String.raw`period\s+from\s+(${DATE_TOKEN})\s+to\s+(${DATE_TOKEN})`, 'i').exec(text);
+  const period = new RegExp(String.raw`period(?:\s+from|\s*:)\s+(${DATE_TOKEN})\s+to\s+(${DATE_TOKEN})`, 'i').exec(text);
+  const explicit = new RegExp(String.raw`\bstatement\s+date\s*:\s*(${DATE_TOKEN})`, 'i').exec(text);
   const asOn = new RegExp(String.raw`as\s+on\s+(${DATE_TOKEN})`, 'i').exec(text);
-  const end = period ? parseDate(period[2]) : asOn ? parseDate(asOn[1]) : null;
+  const end = parseDate(explicit?.[1] ?? period?.[2] ?? asOn?.[1] ?? '');
   const pans = [...new Set(text.match(/\b[A-Z]{5}\d{4}[A-Z]\b/g) ?? [])];
   return {
     statement_date: end,
     period_from: period ? parseDate(period[1]) : null,
-    date_text: period?.[0] ?? asOn?.[0] ?? null,
+    date_text: explicit?.[0] ?? period?.[0] ?? asOn?.[0] ?? null,
     // Only a masked PAN is kept, and only when exactly one appears.
     investor: { pan_masked: pans.length === 1 ? `XXXXXX${pans[0].slice(-4)}` : null, name: null },
   };
@@ -106,22 +110,28 @@ function summaryRows(pages) {
 // Every closing balance in a detail section, before folios are resolved or duplicates removed.
 function detailSections(lines) {
   const sections = [];
-  let amc = '';
+  let amc = null;
   let unmatched = 0;
   for (let index = 0; index < lines.length; index++) {
     const { text, page } = lines[index];
-    const label = text.match(amcLabel);
-    if (label) amc = label[1].trim();
-    else if (amcHeading.test(text)) amc = text.match(amcHeading)[1].trim();
+    const amcMatch = text.match(amcLabel) ?? text.match(amcHeading);
+    if (amcMatch) amc = evidence(amcMatch[1].trim(), page, amcMatch[0], 'detail');
 
     const balance = text.match(closingUnits);
     if (!balance || !(number(balance[1]) > 0)) continue;
     const previous = lines.slice(Math.max(0, index - 85), index);
     const boundary = previous.findLastIndex((line) => closingUnits.test(line.text));
     const section = previous.slice(boundary + 1);
-    const headingIndex = section.findLastIndex(({ text: line }) => !/^(?:Page|Date|Transaction|Opening|Closing|ISIN)/i.test(line)
+    let headingIndex = section.findLastIndex(({ text: line }) => !/^(?:Page|Date|Transaction|Opening|Closing|ISIN)/i.test(line)
       && (schemeLabel.test(line) || /^[A-Z0-9]{2,12}\s*[-–]\s*.{8,}/i.test(line))
       && /fund|plan|scheme|growth|index|opportunit|equity|liquid|debt|etf|bond/i.test(line));
+    if (headingIndex < 0) {
+      const folioIndex = section.findLastIndex(({ text: line }) => /^Folio\b/i.test(line) && folioPattern.test(line));
+      const beforeFolio = section[folioIndex - 1]?.text;
+      if (beforeFolio && /\b(?:fund|plan|scheme|growth|index|etf)\b/i.test(beforeFolio) && !amcHeading.test(beforeFolio)) {
+        headingIndex = folioIndex - 1;
+      }
+    }
     const schemeLines = section.slice(Math.max(0, headingIndex));
     const heading = section[headingIndex];
     const isinLine = [...schemeLines, lines[index]].find((line) => isinPattern.test(line.text));
@@ -134,21 +144,25 @@ function detailSections(lines) {
     const name = (heading?.text ?? '').replace(schemeLabel, '').replace(/^[A-Z0-9]{2,12}\s*[-–]\s*/i, '')
       .replace(/\s*(?:ISIN|Folio No|Scheme Code)\s*:.*$/i, '').trim() || isin;
     const closingDetails = text.slice(balance.index + balance[0].length).replace(/^[\s|;]+/, '');
-    const navCandidates = [...schemeLines, { text: closingDetails, page }, lines[index + 1] ?? { text: '', page }]
-      .map((line) => ({ line, match: line.text.match(valuationNav) }))
+    const closingLine = { text: closingDetails, page };
+    const navCandidates = [...schemeLines, closingLine, lines[index + 1] ?? { text: '', page }]
+      .map((line) => ({ line, match: line.text.match(valuationNav) ?? (line === closingLine ? line.text.match(inlineNav) : null) }))
       .filter(({ match }) => match && Number.isFinite(number(match[1])) && number(match[1]) > 0);
     const navValues = new Set(navCandidates.map(({ match }) => number(match[1])));
+    const marketValue = closingDetails.match(closingMarketValue);
     const units = number(balance[1]);
     sections.push({
       name: name.slice(0, 250), isin, code: (heading?.text.match(/^([A-Z0-9]{2,12})\s*[-–]/i) ?? [])[1] ?? '',
-      amc, folio: folioLine ? normalizeFolio(folioLine.text.match(folioPattern)[1]) : '',
+      amc: amc?.value ?? '', folio: folioLine ? normalizeFolio(folioLine.text.match(folioPattern)[1]) : '',
       units, statement_nav: navValues.size === 1 ? [...navValues][0] : null, page,
       evidence: {
         name: evidence(name, heading?.page ?? null, heading?.text.slice(0, 160) ?? null, 'detail'),
+        amc,
         isin: evidence(isin, isinLine?.page ?? null, isin || null, 'detail'),
         folio: folioLine ? evidence(normalizeFolio(folioLine.text.match(folioPattern)[1]), folioLine.page, folioLine.text.match(folioPattern)[0], 'detail') : null,
         units: evidence(units, page, balance[0], 'detail'),
         statement_nav: navValues.size === 1 ? evidence([...navValues][0], navCandidates[0].line.page, navCandidates[0].match[0], 'detail') : null,
+        ...(marketValue && { market_value: evidence(number(marketValue[1]), page, marketValue[0], 'detail') }),
       },
     });
   }
@@ -252,6 +266,7 @@ export function parseCas(pagesInput, { summaryPages } = {}) {
     usedSummary.add(summary.indexOf(match));
     holding.cost = match.cost;
     holding.evidence.cost = evidence(match.cost, match.page, match.text, 'summary');
+    holding.evidence.market_value ??= evidence(match.value, match.page, match.text, 'summary');
     if (holding.statement_nav == null) {
       holding.statement_nav = match.nav;
       holding.evidence.statement_nav = evidence(match.nav, match.page, match.text, 'summary');
@@ -281,6 +296,7 @@ export function parseCas(pagesInput, { summaryPages } = {}) {
         isin: evidence(row.isin, row.page, row.text, 'summary'), folio: evidence(row.folio, row.page, row.text, 'summary'),
         units: evidence(row.units, row.page, row.text, 'summary'), statement_nav: evidence(row.nav, row.page, row.text, 'summary'),
         cost: evidence(row.cost, row.page, row.text, 'summary'), statement_date: dateEvidence,
+        market_value: evidence(row.value, row.page, row.text, 'summary'),
       },
     });
   });

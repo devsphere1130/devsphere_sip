@@ -290,7 +290,7 @@ class GoalAssignmentView(PortalView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-DOCUMENT_TYPES = ('MF_CAS', 'LIFE', 'HEALTH', 'GENERAL', 'ULIP', 'PPF', 'KVP', 'FD', 'NSC', 'BONDS', 'UNKNOWN')
+DOCUMENT_TYPES = ('MF_CAS', 'LIFE', 'HEALTH', 'GENERAL', 'ULIP', 'PPF', 'KVP', 'FD', 'NSC', 'BONDS', 'PENSION', 'UNKNOWN')
 EXTRACTION_STATUSES = ('extracted', 'extracted_with_warnings', 'extracted_with_errors', 'no_records')
 
 
@@ -374,13 +374,26 @@ def holding_identity(data):
     return (data.get('isin') or '').strip().upper(), ''.join((data.get('folio') or '').split()).upper(), data['name'].strip().casefold()
 
 
+def mutual_fund_investment_identity(data):
+    details = data.get('details') or {}
+    return holding_identity({
+        'isin': details.get('ISIN'),
+        'folio': data.get('reference') or details.get('Folio number') or details.get('Folio'),
+        'name': data['name'],
+    })
+
+
+def holding_identities_clash(first, second):
+    isin_a, folio_a, name_a = first
+    isin_b, folio_b, name_b = second
+    same_scheme = isin_a == isin_b if isin_a and isin_b else name_a == name_b
+    return same_scheme and (not folio_a or not folio_b or folio_a == folio_b)
+
+
 def holdings_clash(first, second):
     """Same holding: same scheme (ISIN, or name when either has no ISIN) and the same folio, or a folio missing
     on either side (an earlier import without folios cannot be told apart from a folio-level row)."""
-    isin_a, folio_a, name_a = holding_identity(first)
-    isin_b, folio_b, name_b = holding_identity(second)
-    same_scheme = isin_a == isin_b if isin_a and isin_b else name_a == name_b
-    return same_scheme and (not folio_a or not folio_b or folio_a == folio_b)
+    return holding_identities_clash(holding_identity(first), holding_identity(second))
 
 
 def check_holding_duplicates(existing, data):
@@ -602,14 +615,26 @@ def plan_record_changes(kind, category, existing, rows, data):
     A row matching an existing policy or account updates it only when the client asked (`update_existing`);
     otherwise the import stops, so a duplicate is never created and a value is never replaced without consent."""
     category_id = category.pk if category else None
-    known = {record_identity(kind, record.data, record.category_id): record for record in existing}
-    creates, updates, seen = [], [], set()
+    mutual_funds = kind == 'investment' and category is not None and category.name == 'Mutual Funds'
+    known = {} if mutual_funds else {record_identity(kind, record.data, record.category_id): record for record in existing}
+    known_funds = [(mutual_fund_investment_identity(record.data), record) for record in existing] if mutual_funds else []
+    creates, updates, seen, seen_funds = [], [], set(), []
     for row, item in zip(rows, data):
-        key = record_identity(kind, item, category_id)
-        if key in seen:
-            raise ValidationError(f'{item["name"]} appears twice in this import. No rows were imported.')
-        seen.add(key)
-        match = known.get(key)
+        if mutual_funds:
+            identity = mutual_fund_investment_identity(item)
+            if any(holding_identities_clash(identity, other) for other in seen_funds):
+                raise ValidationError(f'{item["name"]} has a duplicate or missing folio in this import. Check the folio on each row. No rows were imported.')
+            seen_funds.append(identity)
+            matches = [(other, record) for other, record in known_funds if holding_identities_clash(identity, other)]
+            if len(matches) > 1 or any(other[1] != identity[1] for other, _ in matches):
+                raise ValidationError(f'{item["name"]} could match an existing investment. Check the folio on the saved investment and this import. No rows were imported.')
+            match = matches[0][1] if matches else None
+        else:
+            key = record_identity(kind, item, category_id)
+            if key in seen:
+                raise ValidationError(f'{item["name"]} appears twice in this import. No rows were imported.')
+            seen.add(key)
+            match = known.get(key)
         if match is None:
             creates.append(item)
         elif row.get('update_existing') is True:

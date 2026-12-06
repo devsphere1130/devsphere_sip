@@ -29,4 +29,22 @@ describe('portal valuation presentation', () => {
     }
     expect(markup).not.toContain('₹8,000.00');
   });
+
+  it('shows both categories in one listing and labels a statement balance when no current valuation is available', () => {
+    const rows = [
+      { id: 1, category_name: 'Mutual Funds', document: 1, data: { name: 'Example fund', reference: '123/01',
+        details: { Units: '42.5', 'Statement NAV': '100.25' } } },
+      { id: 2, category_name: 'Public Provident Fund (PPF)', data: { name: 'PPF account', value: 15000, investment_date: '2018-04-12',
+        details: { 'PPF account reference': '98765', 'Interest rate (%)': '7.1' } } },
+    ];
+    const markup = renderToStaticMarkup(<InvestmentTable rows={rows} listing onView={() => {}} />);
+    const headers = [...markup.matchAll(/<th scope="col">(.*?)<\/th>/g)].map((match) => match[1]);
+    expect(headers).toEqual(['Investment', 'Category', 'Invested', 'Current Value', 'Difference*', 'Investment Date',
+      'Maturity', 'Source', 'Actions']);
+    expect(markup.match(/<table>/g)).toHaveLength(1);
+    expect(markup).toContain('Example fund');
+    expect(markup).toContain('PPF account');
+    expect(markup).toContain('12 Apr 2018');
+    expect(markup).toContain('₹15,000.00<small>Statement value</small>');
+  });
 });

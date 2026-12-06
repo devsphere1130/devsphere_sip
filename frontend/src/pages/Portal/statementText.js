@@ -202,7 +202,7 @@ const COUNT = (value) => value.match(/\b(\d{1,3})\b/)?.[1] ?? null;
 const asText = (item) => (item ? { ...item, value: String(item.value) } : null);
 
 export const POLICY_ID_LABELS = String.raw`Policy\s*(?:No\.?|Number|#)|Certificate\s*(?:No\.?|Number)`;
-export const INVESTMENT_ID_LABELS = String.raw`(?:FD|Fixed\s+Deposit|Deposit|Term\s+Deposit|Account|A\/c|PPF\s+Account|Certificate|Receipt|Bond|Folio)\s*(?:No\.?|Number|#)|ISIN|PRAN`;
+export const INVESTMENT_ID_LABELS = String.raw`(?:FD|Fixed\s+Deposit|Deposit|Term\s+Deposit|Account|A\/c|PPF\s+Account|Certificate|Receipt|Bond|Folio)\s*(?:No\.?|Number|#)|ISIN|PRAN(?:\s*(?:No\.?|Number|#))?`;
 export const identifierOf = IDENTIFIER;
 
 // Field rules -------------------------------------------------------------------------------------------------
@@ -324,6 +324,7 @@ export function extractInvestmentFields(lines, context = [], categoryName = '') 
     detail('Total deposits', asText(ev.invested));
     detail('Current balance', asText(ev.value));
     detail('Interest rate (%)', rate);
+    detail('Interest rate effective date', findField(lines, String.raw`Interest Rate Effective Date|Rate Effective Date`, parseDate));
     detail('Statement date', statementDate);
   } else if (categoryName === 'Kisan Vikas Patra (KVP)' || categoryName === 'National Savings Certificate (NSC)') {
     detail('Certificate number', id ? ev.reference : null);
@@ -339,6 +340,12 @@ export function extractInvestmentFields(lines, context = [], categoryName = '') 
     detail('Quantity', findField(lines, String.raw`Quantity|No\.? of (?:Bonds|Units|Debentures)`, (value) => value.match(/^\d[\d,]*$/)?.[0]?.replace(/,/g, '') ?? null));
     detail('Coupon rate (%)', rate);
     detail('Credit rating', findField(lines, String.raw`(?:Credit )?Rating`, (value) => value.match(/\b(?:AAA|AA[+-]?|A[+-]?|BBB[+-]?|Sovereign)(?![A-Za-z+-])/i)?.[0] ?? null));
+    detail('Statement date', statementDate);
+  } else if (categoryName === 'Pension Schemes') {
+    set('name', findField(lines, String.raw`Pension Scheme Name|Pension Plan Name`, SHORT_TEXT(85)));
+    set('institution', ev.institution ?? pick(lines, context, (source) => findField(source, String.raw`Pension Fund Manager|Pension Provider`, SHORT_TEXT(85))));
+    detail('Contribution amount', asText(findField(lines, String.raw`Contribution Amount|Regular Contribution`, AMOUNT(1))));
+    detail('Contribution frequency', findField(lines, String.raw`Contribution Frequency|Contribution Cycle`, SHORT_TEXT(40)));
     detail('Statement date', statementDate);
   }
   const values = Object.fromEntries(Object.entries(ev).filter(([key]) => !key.startsWith('details.')).map(([key, item]) => [key, item.value]));

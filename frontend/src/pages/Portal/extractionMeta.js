@@ -2,7 +2,7 @@
 // It describes how the browser read the PDF; the original file is not uploaded or stored.
 
 // Bump when parsing rules change, so stored documents show which rules produced their rows.
-export const EXTRACTOR_VERSION = 'browser-1.2.0';
+export const EXTRACTOR_VERSION = 'browser-1.2.3';
 
 export function extractionMethod(pagesRead, pagesOcr) {
   if (!pagesRead) return 'none';

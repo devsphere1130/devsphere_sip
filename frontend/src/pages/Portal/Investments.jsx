@@ -9,21 +9,40 @@ function investmentSource(row) {
   return row.document ? 'PDF import' : 'Manual entry';
 }
 
-export function InvestmentTable({ rows, account, showOwner, owner, onView, onEdit, onDelete }) {
-  return <Table headings={['Investment', ...(showOwner ? ['Owner'] : []), 'Category', 'Invested', 'Statement value',
-    'Calculated value', 'Change from statement', 'Maturity', 'Source', 'Valuation status', 'Actions']} empty="No investments found."
+function listingCurrentValue({ data, valuation }) {
+  if (valuation?.current_value != null) {
+    return <>{valuationMoney(valuation.current_value)}
+      {valuation.valuation_date && <small>{dateLabel(valuation.valuation_date)}</small>}</>;
+  }
+  if (valuation?.statement_value == null && data.value == null) return valuationMoney(null);
+  return <>{valuation?.statement_value == null ? money(data.value) : valuationMoney(valuation.statement_value)}
+    <small>Statement value{valuation?.statement_date && ' · ' + dateLabel(valuation.statement_date)}</small></>;
+}
+
+export function InvestmentTable({ rows, account, showOwner, listing, owner, onView, onEdit, onDelete }) {
+  return <><Table headings={['Investment', ...(showOwner ? ['Owner'] : []), 'Category', 'Invested',
+    ...(listing ? ['Current Value', 'Difference*', 'Investment Date']
+      : ['Statement value', 'Calculated value', 'Change from statement']),
+    'Maturity', 'Source', ...(!listing ? ['Valuation status'] : []), 'Actions']} empty="No investments found."
+    keepHeadings={listing} scrollLabel={listing ? 'Investment listing' : undefined}
     rows={rows.map((row) => [row.id, [
       <><strong>{row.data.name}</strong><small>{row.data.institution}</small></>,
       ...(showOwner ? [owner?.(row) || memberName(account, row.member)] : []), row.category_name,
       money(row.data.invested),
-      <>{valuationMoney(row.valuation?.statement_value)}{row.valuation?.statement_date && <small>{dateLabel(row.valuation.statement_date)}</small>}</>,
-      <>{valuationMoney(row.valuation?.current_value)}{row.valuation?.valuation_date && <small>{dateLabel(row.valuation.valuation_date)}</small>}</>,
-      valuationMoney(row.valuation?.comparison), dateLabel(row.valuation?.maturity?.date ?? row.data.maturity_date),
+      ...(listing ? [listingCurrentValue(row), valuationMoney(row.valuation?.comparison), dateLabel(row.data.investment_date)] : [
+        <>{valuationMoney(row.valuation?.statement_value)}{row.valuation?.statement_date && <small>{dateLabel(row.valuation.statement_date)}</small>}</>,
+        <>{valuationMoney(row.valuation?.current_value)}{row.valuation?.valuation_date && <small>{dateLabel(row.valuation.valuation_date)}</small>}</>,
+        valuationMoney(row.valuation?.comparison),
+      ]),
+      dateLabel(row.valuation?.maturity?.date ?? row.data.maturity_date),
       <>{row.valuation?.rate_source?.name ?? investmentSource(row)}<small>{row.valuation?.method}</small></>,
-      <ValuationStatus status={row.valuation?.status} />, <div className="portal-actions"><button onClick={() => onView(row)}>View</button>
+      ...(!listing ? [<ValuationStatus status={row.valuation?.status} />] : []),
+      <div className="portal-actions"><button onClick={() => onView(row)}>View</button>
         {onEdit && <button onClick={() => onEdit(row)}>Edit</button>}
         {onDelete && <button className="portal-danger" onClick={() => onDelete(row)}>Delete</button>}</div>,
-    ]])} />;
+    ]])} />
+    {listing && rows.length > 0 && <p><small>* Difference is the calculated current value minus the statement value, when comparable.</small></p>}
+  </>;
 }
 
 export function InvestmentDetail({ row, account, onClose }) {
@@ -152,7 +171,7 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
         <button onClick={() => { setFilters(listingDefaults); setPage(1); }}>Clear filters</button>
       </div>
       <InvestmentTable rows={matched.slice((currentPage - 1) * size, currentPage * size)} account={account}
-        showOwner={account.role === 'family'} onView={setDetail} onEdit={onEdit} onDelete={onDelete} />
+        showOwner={account.role === 'family'} listing onView={setDetail} onEdit={onEdit} onDelete={onDelete} />
       <Pager page={currentPage} setPage={setPage} total={matched.length} size={size} />
     </Panel>
     {detail && <InvestmentDetail row={detail} account={account} onClose={() => setDetail(null)} />}
@@ -194,13 +213,13 @@ export function GoalsPage({ goals, investments, account, onEdit, onDelete, onUna
     </div>
     <Panel title={owner ? 'Client Financial Goals' : 'My Financial Goals'}>
       {!goals.length && <p className="portal-empty">No financial goals yet.</p>}
-      <div className="portal-cards">{totals.map(({ goal, allocated: value, percent, missing }) => <article className="portal-account-card" key={goal.id}>
+      <div className="portal-cards">{totals.map(({ goal, allocated: value, percent, missing }) => <article className="portal-account-card portal-goal-card" key={goal.id}>
         <div className="portal-panel-heading"><Badge>{goal.category_name}</Badge><Badge tone={goal.data.status === 'Completed' ? 'green' : 'gold'}>{goal.data.status}</Badge></div>
         <h3>{goal.data.name}</h3>
         {owner ? <small>{owner(goal)}</small> : goal.member && <small>{memberName(account, goal.member)}</small>}
         <p>{valuationMoney(value)}{value != null && missing ? ' known' : ''} of {money(goal.data.target)}
           {percent != null && ' · ' + percent + '%'}</p><p>Target date {dateLabel(goal.data.target_date)}</p>
-        <div className="portal-actions"><button className="portal-primary" onClick={() => setDetailId(goal.id)}>View Details</button>
+        <div className="portal-actions"><button type="button" className="portal-primary portal-goal-card-view" onClick={() => setDetailId(goal.id)}>View Details</button>
           {onEdit && <button onClick={() => onEdit(goal)}>Assign / Edit</button>}
           {onDelete && <button className="portal-danger" onClick={() => onDelete(goal)}>Delete</button>}</div>
       </article>)}</div>

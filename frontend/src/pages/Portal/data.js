@@ -72,6 +72,20 @@ const dates = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short',
 export const money = (amount) => amount == null ? 'Pending' : rupees.format(amount);
 export const dateLabel = (value) => value ? dates.format(new Date(value.length === 10 ? value + 'T00:00:00' : value)) : '—';
 export const isDateDetail = (name) => /\bdate$/i.test(name.trim());
+function isCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function toCalendarDate(value) {
+  const text = String(value ?? '').trim();
+  if (isCalendarDate(text)) return text;
+  const match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text);
+  const iso = match ? `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}` : '';
+  return isCalendarDate(iso) ? iso : '';
+}
+
 export const detailEntries = (details) => Object.entries(details ?? {}).map(([name, value]) => [
   name, isDateDetail(name) && /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? dateLabel(value) : value,
 ]);

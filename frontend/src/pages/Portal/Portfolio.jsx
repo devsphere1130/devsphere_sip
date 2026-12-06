@@ -49,16 +49,16 @@ export function HoldingTable({ rows, account, onFieldChange, disabled, emptyMess
     })} empty={emptyMessage || 'No mutual fund records imported.'} /></div>;
 }
 
-function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload }) {
+function useHoldingValuations(rows, { account, admin, member, preview }) {
   const [refresh, setRefresh] = useState(0);
   const [quotes, setQuotes] = useState(null);
-  const ids = rows.map((row) => row.id).join(',');
+  const holdings = rows.map((row) => [row.id, row.updated_at]);
   const endpoint = admin || preview ? 'accounts/' + account.id + '/holding-valuations/' : 'holding-valuations/';
-  const requestKey = JSON.stringify([endpoint, member, ids, Boolean(preview), refresh]);
+  const requestKey = JSON.stringify([endpoint, member, holdings, Boolean(preview), refresh, account.id]);
   const current = quotes?.key === requestKey ? quotes : null;
   useEffect(() => {
-    const [url, owner, rowIds, isPreview] = JSON.parse(requestKey);
-    if (!rowIds) return;
+    const [url, owner, requestedHoldings, isPreview] = JSON.parse(requestKey);
+    if (!requestedHoldings.length) return;
     let active = true;
     portalRequest(url, {
       method: 'POST', data: { member: owner ?? null },
@@ -76,12 +76,17 @@ function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, 
     const valuation = current?.results?.[row.id] ?? row.valuation;
     return { ...row, valuation, data: { ...row.data, ...quote } };
   });
+  return { valued, current, refreshQuotes: () => setRefresh((value) => value + 1) };
+}
+
+function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload }) {
+  const { valued, current, refreshQuotes } = useHoldingValuations(rows, { account, admin, member, preview });
   const missingStatementNav = valued.filter((row) => !(row.data.statement_nav > 0)).length;
   const missingLatestNav = valued.filter((row) => !(row.data.latest_nav > 0)).length;
   return <Panel title={'Holdings · ' + rows.length + (rows.length === 1 ? ' scheme' : ' schemes')}
     action={rows.length > 0 && <div className="portal-actions">
       {missingStatementNav > 0 && openUpload && <button onClick={openUpload}>Upload CAS for Statement NAV</button>}
-      <button onClick={() => setRefresh((value) => value + 1)} disabled={!current}>Refresh Latest NAV</button>
+      <button onClick={refreshQuotes} disabled={!current}>Refresh Latest NAV</button>
     </div>}>
     {missingStatementNav > 0 && <p>{missingStatementNav} {missingStatementNav === 1 ? 'holding is' : 'holdings are'} missing Statement NAV.
       {openUpload && ' Upload the original CAS PDF to update these holdings.'}</p>}
@@ -159,14 +164,22 @@ export function MemberCards({ account, workspace, onView, onEdit, onUpload }) {
   })}</div>;
 }
 
-export function Overview({ account, rows, documents, go, onUpload, report = false }) {
+export function Overview({ account, rows, documents, go, onUpload, member, preview, report = false }) {
   const allowed = (module) => account.permissions.includes(module);
-  const holdings = recordsOf(rows, 'holding');
+  const { valued: holdings, current } = useHoldingValuations(
+    allowed('mutual') ? recordsOf(rows, 'holding') : [], { account, member, preview },
+  );
   const policies = recordsOf(rows, 'policy');
+  const estimate = (row) => row.valuation ? row.valuation.current_value : latestValue(row);
+  const change = (row) => row.valuation ? row.valuation.comparison : holdingChange(row);
+  const estimatedTotal = known(holdings, (row) => {
+    const value = estimate(row);
+    return value == null ? null : Number(value);
+  });
   const metrics = [
     ...(allowed('mutual') ? [
-      ['Mutual Fund Est. Value', known(holdings, latestValue), 'Latest NAV × statement units'],
-      ['Change Since CAS', holdings.some((row) => holdingChange(row) == null) ? 'Pending NAV' : money(add(holdings, holdingChange)), 'Assumes units unchanged'],
+      ['Mutual Fund Est. Value', estimatedTotal, 'Latest NAV × statement units'],
+      ['Change Since CAS', holdings.some((row) => change(row) == null) ? 'Pending NAV' : money(add(holdings, (row) => Number(change(row)))), 'Assumes units unchanged'],
       ['Mutual Fund Schemes', holdings.length],
     ] : []),
     ...(allowed('insurance') ? [
@@ -186,11 +199,17 @@ export function Overview({ account, rows, documents, go, onUpload, report = fals
     <Metrics items={metrics} />
     <div className="portal-grid">
       {allowed('mutual') && <Panel title="Mutual Fund Snapshot" action={!report && <button onClick={() => go('mutual')}>View all →</button>}>
+        {holdings.length > 0 && !current && <p role="status">Looking up Latest NAV…</p>}
+        {current?.notice && <p role="status">{current.notice}</p>}
         <Table headings={['Scheme', 'Statement NAV', 'Latest NAV', 'Est. value']}
-          rows={holdings.map((row) => [row.id, [
-            <>{row.data.name}{row.member && <small>{memberName(account, row.member)}</small>}</>,
-            money(row.data.statement_nav), money(row.data.latest_nav), money(latestValue(row)),
-          ]])} />
+          rows={holdings.map((row) => {
+            const value = estimate(row);
+            return [row.id, [
+              <>{row.data.name}{row.member && <small>{memberName(account, row.member)}</small>}</>,
+              money(row.data.statement_nav), formatNav(row.data.latest_nav),
+              row.valuation && value != null ? valuationMoney(value) : money(value),
+            ]];
+          })} />
       </Panel>}
       {allowed('insurance') && <Panel title="Insurance Overview by Policy Type" action={!report && <button onClick={() => go('insurance')}>View all →</button>}>
         <Table headings={['Policy', 'Type', 'Stated cover', 'Annual premium']}
