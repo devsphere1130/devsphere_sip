@@ -13,7 +13,7 @@ describe('portal valuation presentation', () => {
 
   it('totals exact paise from current estimates and verified values only', () => {
     const record = (status, value) => ({ valuation: { status, current_value: value } });
-    expect(currentTotalLabel([record('STALE', '99.99')])).toBe('Unavailable');
+    expect(currentTotalLabel([record('STALE', '99.99')])).toBe('No current value recorded');
     expect(currentTotalLabel([record('ESTIMATED', '0.10'), record('VERIFIED', '0.20'), record('STALE', '99.99')]))
       .toBe('₹0.30 known');
   });
@@ -39,7 +39,7 @@ describe('portal valuation presentation', () => {
     ];
     const markup = renderToStaticMarkup(<InvestmentTable rows={rows} listing onView={() => {}} />);
     const headers = [...markup.matchAll(/<th scope="col">(.*?)<\/th>/g)].map((match) => match[1]);
-    expect(headers).toEqual(['Investment', 'Category', 'Invested', 'Current Value', 'Difference*', 'Investment Date',
+    expect(headers).toEqual(['Investment', 'Category', 'Invested', 'Current Value', 'Difference', 'Investment Date',
       'Maturity', 'Source', 'Actions']);
     expect(markup.match(/<table>/g)).toHaveLength(1);
     expect(markup).toContain('Example fund');

@@ -84,20 +84,6 @@
 
 .login__sub { margin: 4px 0 20px; color: var(--color-gray); font-size: 16px; }
 
-.login__roles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
-.login__roles button {
-  padding: 8px 12px;
-  border: 1px solid var(--color-yellow);
-  border-radius: var(--radius);
-  background: var(--color-white);
-  color: var(--color-blue);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.login__roles button:hover { background: var(--color-light-gray); }
-.login__roles button[aria-pressed='true'] { background: var(--color-yellow); }
-
 .login__alert {
   margin-bottom: 20px;
   padding: 12px 16px;

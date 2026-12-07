@@ -6,6 +6,7 @@ import { agreesWithSelection } from './documentType.js';
 import { POLICY_DETAILS, SCHEMAS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues } from './recordSchemas.js';
 import { currentAmount, valuationFields, valuationMoney } from './valuation.js';
 import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup, toCalendarDate } from './data.js';
+import { successAlert } from './alerts.js';
 
 const purchaseDate = 'Purchase date';
 const minDate = '0001-01-01';
@@ -184,6 +185,9 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
       await portalRequest(prefix + 'records/' + kind + '/' + (row ? row.id + '/' : ''), {
         method: 'POST', data: { data, member, category: Number(category) || null, investments: selected },
       });
+      const itemName = kindNames[kind] === 'Insurance Policy' ? 'Insurance policy'
+        : kindNames[kind] === 'Financial Goal' ? 'Financial goal' : 'Investment';
+      await successAlert(`${itemName} ${row ? 'updated' : 'added'}`, data.name);
       onSaved();
     } catch (failure) {
       setError(failure.message);

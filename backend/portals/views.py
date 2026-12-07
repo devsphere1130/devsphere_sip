@@ -5,6 +5,7 @@ import re
 import uuid
 from collections import Counter
 from datetime import timedelta
+from decimal import Decimal, localcontext
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -19,7 +20,7 @@ from rest_framework.views import APIView
 
 from .authentication import PortalAuthentication
 from .documents import DocumentRejected, inspect_pdf
-from .financial_valuation import trusted_quotes, value_record
+from .financial_valuation import money, trusted_quotes, value_record
 from .models import AuditEvent, Category, Document, ExtractionAttempt, MODULES, PortalAccount, PortalMember, Record, StoredFile
 from .serializers import AccountSerializer, CategorySerializer, MemberSerializer, validate_record_data
 from .storage import StorageUnavailable, get_storage, retention_days, storage_available
@@ -31,7 +32,7 @@ RECORD_MODULES = {
 }
 # Pages inside Investment Portfolio that the admin can enable per account; editing a record needs its page.
 RECORD_PAGES = {'investment': 'investment_management', 'goal': 'investment_goals'}
-ADMIN_WRITABLE = ('holding', 'policy', 'goal')
+ADMIN_WRITABLE = ('holding', 'policy', 'goal', 'investment')
 IMPORT_KINDS = ('holding', 'policy', 'investment')
 
 
@@ -96,8 +97,54 @@ def workspace_data(accounts, kinds, member=None):
         if row.assigned_goal_id:
             assignments.setdefault(row.assigned_goal_id, []).append(row.id)
     today, quotes = timezone.localdate(), trusted_quotes()
+    records = [record_data(row, assignments, today, quotes) for row in rows]
+    investments = [row for row in records if row['kind'] == 'investment']
+
+    def summarize(items):
+        count = len(items)
+        current_count = sum(item['valuation']['current_value'] is not None for item in items)
+        statement_count = sum(
+            item['valuation']['display_value'] is not None and item['valuation']['current_value'] is None
+            for item in items
+        )
+        values = [item['valuation']['display_value'] for item in items if item['valuation']['display_value'] is not None]
+        missing = count - len(values)
+        with localcontext() as precision:
+            precision.prec = 64
+            total = sum((Decimal(value) for value in values), Decimal('0'))
+            known = money(total) if values or count == 0 else None
+        return {
+            'investment_count': count, 'current_value_count': current_count,
+            'statement_value_count': statement_count, 'missing_count': missing,
+            'known_value': known, 'total_value': known if missing == 0 else None,
+        }
+
+    def summarize_allocations(items):
+        result = summarize(items)
+        assigned = [item for item in items if item['assigned_goal'] is not None]
+        by_goal = {}
+        by_category = {}
+        for item in assigned:
+            by_goal.setdefault(item['assigned_goal'], []).append(item)
+        for item in items:
+            by_category.setdefault(item['category_name'] or 'Uncategorized', []).append(item)
+        result['allocated_value'] = summarize(assigned)
+        result['goal_allocations'] = {goal_id: summarize(goal_items) for goal_id, goal_items in by_goal.items()}
+        result['category_values'] = {category: summarize(category_items) for category, category_items in by_category.items()}
+        return result
+
+    accounts = {}
+    members = {}
+    for item in investments:
+        accounts.setdefault(item['account'], []).append(item)
+        if item['member'] is not None:
+            members.setdefault(item['member'], []).append(item)
+    investment_summary = summarize_allocations(investments)
+    investment_summary['accounts'] = {account_id: summarize_allocations(items) for account_id, items in accounts.items()}
+    investment_summary['members'] = {member_id: summarize_allocations(items) for member_id, items in members.items()}
     return {
-        'records': [record_data(row, assignments, today, quotes) for row in rows],
+        'records': records,
+        'investment_summary': investment_summary,
         'documents': list(docs.values('id', 'account_id', 'member_id', 'name', 'kind', 'count', 'created_at', 'stored_file_id', 'extraction_status')),
     }
 
@@ -229,7 +276,7 @@ class RecordView(PortalView):
             self.require_module(account, RECORD_MODULES[kind])
             if kind in RECORD_PAGES:
                 self.require_module(account, RECORD_PAGES[kind])
-        elif kind not in ADMIN_WRITABLE and not (creating and kind == 'investment'):
+        elif kind not in ADMIN_WRITABLE:
             raise PermissionDenied('This administration view is read-only.')
         return account
 

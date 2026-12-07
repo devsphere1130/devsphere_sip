@@ -24,7 +24,15 @@ export function currentTotal(rows) {
 
 export function currentTotalLabel(rows) {
   const { value, missing } = currentTotal(rows);
+  if (value == null) return rows.length ? 'No current value recorded' : valuationMoney('0.00');
   return valuationMoney(value) + (value != null && missing ? ' known' : '');
+}
+
+export function portfolioValueLabel(summary, rows) {
+  if (!summary) return currentTotalLabel(rows);
+  const value = summary.total_value ?? summary.known_value;
+  if (value == null) return rows.length ? 'No current value recorded' : valuationMoney('0.00');
+  return valuationMoney(value) + (summary.missing_count ? ' known' : '');
 }
 
 const frequency = ['Monthly', 'Quarterly', 'Half-yearly', 'Yearly'];

@@ -127,7 +127,7 @@ export const recordsOf = (rows, kind) => rows.filter((row) => row.kind === kind)
 export const scoped = (rows, member) => member ? rows.filter((row) => row.member === member) : rows;
 export const annualPremium = ({ data }) => data.premium * ({ Monthly: 12, Quarterly: 4, 'Half-yearly': 2, Yearly: 1, Single: 0 }[data.frequency] ?? 0);
 export const statementValue = ({ data }) => data.statement_nav > 0 ? data.units * data.statement_nav : null;
-export const latestValue = ({ data }) => data.latest_nav > 0 ? data.units * data.latest_nav : null;
+export const latestValue = ({ data }) => data.latest_value == null ? null : Number(data.latest_value);
 export const holdingChange = (row) => statementValue(row) == null || latestValue(row) == null ? null : latestValue(row) - statementValue(row);
 export const policyGroup = ({ data }) => data.policy_type === 'Health' ? 'health'
   : ['Life', 'ULIP'].includes(data.policy_type) ? 'life' : 'general';

@@ -140,7 +140,8 @@ export function Masters({ categories, reload }) {
             <button onClick={() => change(row)}>{row.active ? 'Deactivate' : 'Activate'}</button>
             {!row.system && !row.usage && <button className="portal-danger" onClick={() => change(row, true)}>Delete</button>}</div>,
         ]])} empty="No categories match the filters." />
-      <Pager page={currentPage} setPage={setPage} total={filtered.length} size={size} />
+      <Pager page={currentPage} setPage={setPage} total={filtered.length} size={size}
+        showSinglePage itemLabel="categories" />
     </Panel>
     {view && <Modal title={name + ' Details'} onClose={() => setView(null)}><div className="portal-form">
       <Details entries={[

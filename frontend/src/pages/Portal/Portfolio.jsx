@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Search } from 'lucide-react';
 import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
-import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, known, latestValue, localDateKey, memberName, nextPremiumDue, PREMIUM_DUE_NOTE, money, policyGroup, recordsOf, statementValue } from './data.js';
+import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, latestValue, localDateKey, memberName, nextPremiumDue, PREMIUM_DUE_NOTE, money, policyGroup, recordsOf, statementValue } from './data.js';
 import { portalRequest } from './api.js';
 import { PolicyOverview } from './PolicyOverview.jsx';
 import { ValuationNotes, ValuationStatus, valuationEntries } from './ValuationView.jsx';
@@ -49,7 +50,7 @@ export function HoldingTable({ rows, account, onFieldChange, disabled, emptyMess
     })} empty={emptyMessage || 'No mutual fund records imported.'} /></div>;
 }
 
-function useHoldingValuations(rows, { account, admin, member, preview }) {
+export function useHoldingValuations(rows, { account, admin, member, preview }) {
   const [refresh, setRefresh] = useState(0);
   const [quotes, setQuotes] = useState(null);
   const holdings = rows.map((row) => [row.id, row.updated_at]);
@@ -142,10 +143,16 @@ export function DocumentTable({ documents, accountById, showAccount = true, onVi
     })} empty="No matching documents." />;
 }
 
-export function MemberCards({ account, workspace, onView, onEdit, onUpload }) {
+export function MemberCards({ account, workspace, onView, onEdit, onUpload, valuationSummaries, valuationsReady }) {
   return <div className="portal-cards">{account.members.map((member) => {
     const rows = workspace.records.filter((row) => row.member === member.id);
     const holdings = recordsOf(rows, 'holding');
+    const valuationSummary = valuationSummaries?.[member.id];
+    const estimatedValue = valuationSummary
+      ? valuationSummary.pending_count > 0
+        ? valuationSummary.known_value == null ? 'Pending' : 'Pending · ' + valuationMoney(valuationSummary.known_value) + ' known'
+        : valuationMoney(valuationSummary.total_value ?? valuationSummary.known_value ?? '0.00')
+      : holdings.length ? (valuationsReady ? 'Pending' : 'Loading…') : money(0);
     const policies = recordsOf(rows, 'policy');
     const documents = workspace.documents.filter((row) => row.member_id === member.id);
     return <article className="portal-account-card" key={member.id}>
@@ -153,7 +160,7 @@ export function MemberCards({ account, workspace, onView, onEdit, onUpload }) {
         {member.active ? 'Active' : 'Inactive'}</Badge></div>
       <small>{member.relationship} · {dateLabel(member.birth_date)}</small>
       <p>{holdings.length} MF schemes · {policies.length} policies · {documents.length} PDFs</p>
-      <p>MF estimated value <strong>{known(holdings, latestValue)}</strong></p>
+      <p>MF estimated value <strong>{estimatedValue}</strong></p>
       <p>Annual premium <strong>{money(add(policies, annualPremium))}</strong></p>
       <div className="portal-actions">
         <button className="portal-primary" onClick={() => onView(member.id)}>View Portfolio</button>
@@ -172,10 +179,12 @@ export function Overview({ account, rows, documents, go, onUpload, member, previ
   const policies = recordsOf(rows, 'policy');
   const estimate = (row) => row.valuation ? row.valuation.current_value : latestValue(row);
   const change = (row) => row.valuation ? row.valuation.comparison : holdingChange(row);
-  const estimatedTotal = known(holdings, (row) => {
-    const value = estimate(row);
-    return value == null ? null : Number(value);
-  });
+  const summary = current?.summary;
+  const estimatedTotal = summary
+    ? summary.pending_count > 0
+      ? summary.known_value == null ? 'Pending' : 'Pending · ' + valuationMoney(summary.known_value) + ' known'
+      : valuationMoney(summary.total_value ?? summary.known_value ?? '0.00')
+    : holdings.length ? 'Pending' : money(0);
   const metrics = [
     ...(allowed('mutual') ? [
       ['Mutual Fund Est. Value', estimatedTotal, 'Latest NAV × statement units'],
@@ -381,9 +390,13 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
       .some((value) => value?.toLowerCase().includes(query));
   });
   const selected = filters.type ? matchingRows.filter(({ data }) => data.policy_type === filters.type) : matchingRows;
-  const nextRenewal = group && selected.map((row) => nextPremiumDue(row.data, localDate).date).filter((date) => date && date >= localDate).sort()[0];
-  const nextMaturity = group && selected.map((row) => row.data.maturity_date).filter((date) => date && date >= localDate).sort()[0];
-  const single = group && add(selected.filter((row) => row.data.frequency === 'Single'), (row) => row.data.premium);
+  const summaryRows = group ? groupRows : selected;
+  const upcomingRenewals = group ? summaryRows.map((row) => nextPremiumDue(row.data, localDate).date)
+    .filter((date) => date && date >= localDate) : [];
+  const nextRenewal = upcomingRenewals.sort()[0];
+  const nextRenewalCount = nextRenewal ? upcomingRenewals.filter((date) => date === nextRenewal).length : 0;
+  const nextMaturity = group && summaryRows.map((row) => row.data.maturity_date).filter((date) => date && date >= localDate).sort()[0];
+  const single = group && add(summaryRows.filter((row) => row.data.frequency === 'Single'), (row) => row.data.premium);
   const typeCounts = new Map();
   for (const { data } of matchingRows) {
     const type = data.policy_type;
@@ -393,7 +406,7 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
   const typeChips = [['', 'All Policies', matchingRows.length], ...policyTypes.map((type) => [type, type, typeCounts.get(type) ?? 0])];
   const currentPage = Math.min(listingPage, Math.max(1, Math.ceil(selected.length / policyPageSize)));
   const start = (currentPage - 1) * policyPageSize;
-  const displayedRows = group ? selected : selected.slice(start, start + policyPageSize);
+  const displayedRows = selected.slice(start, start + policyPageSize);
 
   function updateFilters(changes) {
     setFilters((previous) => ({ ...previous, ...changes }));
@@ -418,8 +431,15 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
         {label} <Badge>{count}</Badge>
       </button>)}
     </div>}
-    <p role="status">{selected.length} of {groupRows.length} policies</p>
   </Panel>;
+  const listingSearch = group && <div className="portal-actions portal-policy-filters portal-policy-listing-search">
+    <Field label="Search policies"><span className="portal-search-input">
+      <Search size={16} aria-hidden="true" />
+      <input type="search" placeholder="Plan, insurer, or policy number" value={filters.search}
+        onChange={(event) => updateFilters({ search: event.target.value })} />
+    </span></Field>
+    <button type="button" disabled={!filters.search} onClick={() => updateFilters(policyFilters)}>Clear search</button>
+  </div>;
 
   const action = (row) => <div className="portal-actions"><button onClick={() => setViewId(row.id)}>View</button>
     {onEdit && <button onClick={() => onEdit(row)}>Edit</button>}
@@ -436,25 +456,27 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
     {children}
     {group ? <>
       <Metrics items={[
-        [group === 'life' ? 'Life / ULIP Policies' : POLICY_GROUP_LABELS[group] + ' Policies', selected.length],
-        [group === 'general' ? 'Coverage / IDV' : 'Stated Cover', money(add(selected, (row) => row.data.cover))],
-        ['Annualised Premium', money(add(selected, annualPremium)), 'Recurring premiums only'],
-        ['Upcoming Renewal', dateLabel(nextRenewal)],
+        [group === 'life' ? 'Life / ULIP Policies' : POLICY_GROUP_LABELS[group] + ' Policies', summaryRows.length],
+        [group === 'general' ? 'Coverage / IDV' : 'Stated Cover', money(add(summaryRows, (row) => row.data.cover))],
+        ['Annualised Premium', money(add(summaryRows, annualPremium)), 'Recurring premiums only'],
+        ['Upcoming Renewal', dateLabel(nextRenewal), nextRenewal
+          ? `${nextRenewalCount} ${nextRenewalCount === 1 ? 'policy' : 'policies'} due on this date`
+          : 'No upcoming renewal date found'],
       ]} />
-      {filtersPanel}
       <div className="portal-grid portal-policy-comparisons">
-        <Bars title="Stated cover comparison" rows={selected.map((row) => [row.data.name, row.data.cover])} />
-        <Bars title="Annual premium comparison" rows={selected.filter((row) => annualPremium(row) > 0).map((row) => [row.data.name, annualPremium(row)])} />
+        <Bars title="Stated cover comparison" rows={summaryRows.map((row) => [row.data.name, row.data.cover])} />
+        <Bars title="Annual premium comparison" rows={summaryRows.filter((row) => annualPremium(row) > 0).map((row) => [row.data.name, annualPremium(row)])} />
       </div>
       <Panel title="Policy Quick Facts"><Details entries={[[ 'Nearest maturity', dateLabel(nextMaturity) ],
-        ['Single premiums', money(single)], ['Categories represented', new Set(selected.map((row) => row.data.policy_type)).size]]} /></Panel>
+        ['Single premiums', money(single)], ['Categories represented', new Set(summaryRows.map((row) => row.data.policy_type)).size]]} /></Panel>
     </> : <PolicyOverview rows={selected} dueSoonCount={selected.filter(({ data }) => isDueSoon(nextPremiumDue(data, localDate).date)).length}
       activeGroup={filters.category || (filters.type ? policyGroup({ data: { policy_type: filters.type } }) : null)}>
       {filtersPanel}
     </PolicyOverview>}
-    <Panel id="policy-listing" title="Policy Listing">
+    <Panel id="policy-listing" title="Policy Listing" action={listingSearch}>
       <PolicyListing rows={displayedRows} clientFor={clientName} actionsFor={action} />
-      {!group && <Pager page={currentPage} setPage={setListingPage} total={selected.length} size={policyPageSize} />}
+      <Pager page={currentPage} setPage={setListingPage} total={selected.length} size={policyPageSize}
+        showSinglePage itemLabel="policies" />
     </Panel>
     {!admin && (!group || group === 'life') && (account.role !== 'family' || member) && <CoveragePanel
       key={member || 'individual'} row={coverage} member={member} readonly={readonly} policies={rows} onSaved={reload} />}
