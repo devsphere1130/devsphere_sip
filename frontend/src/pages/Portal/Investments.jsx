@@ -1,22 +1,12 @@
 import { useState } from 'react';
 import { Badge, Bars, Donut, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
 import { Details } from './Portfolio.jsx';
-import { add, dateLabel, detailEntries, known, memberName, money, options } from './data.js';
-import { valuationEntries } from './ValuationView.jsx';
-import { currentAmount, currentTotal, portfolioValueLabel, valuationMoney } from './valuation.js';
+import { add, dateLabel, detailEntries, memberName, money, options } from './data.js';
+import { InvestmentValue, valuationEntries } from './ValuationView.jsx';
+import { currentAmount, currentTotal, portfolioKpiValue, portfolioValueLabel, valuationMoney } from './valuation.js';
 
 function investmentSource(row) {
   return row.document ? 'PDF import' : 'Manual entry';
-}
-
-function listingCurrentValue({ data, valuation }) {
-  if (valuation?.current_value != null) {
-    return <>{valuationMoney(valuation.current_value)}
-      {valuation.valuation_date && <small>{dateLabel(valuation.valuation_date)}</small>}</>;
-  }
-  if (valuation?.statement_value == null && data.value == null) return valuationMoney(null);
-  return <>{valuation?.statement_value == null ? money(data.value) : valuationMoney(valuation.statement_value)}
-    <small>Statement value{valuation?.statement_date && ' · ' + dateLabel(valuation.statement_date)}</small></>;
 }
 
 export function InvestmentTable({ rows, account, showOwner, listing, owner, onView, onEdit, onDelete }) {
@@ -29,7 +19,7 @@ export function InvestmentTable({ rows, account, showOwner, listing, owner, onVi
       <><strong>{row.data.name}</strong><small>{row.data.institution}</small></>,
       ...(showOwner ? [owner?.(row) || memberName(account, row.member)] : []), row.category_name,
       money(row.data.invested),
-      ...(listing ? [listingCurrentValue(row), valuationMoney(row.valuation?.invested_difference), dateLabel(row.data.investment_date)] : [
+      ...(listing ? [<InvestmentValue row={row} />, valuationMoney(row.valuation?.invested_difference), dateLabel(row.data.investment_date)] : [
         <>{valuationMoney(row.valuation?.statement_value)}{row.valuation?.statement_date && <small>{dateLabel(row.valuation.statement_date)}</small>}</>,
         <>{valuationMoney(row.valuation?.current_value)}{row.valuation?.valuation_date && <small>{dateLabel(row.valuation.valuation_date)}</small>}</>,
         valuationMoney(row.valuation?.comparison),
@@ -136,11 +126,11 @@ export function InvestmentDashboard({ rows, goals, account, go, label = 'Client 
     </Heading>
     {children}
     <Metrics items={[
-      ['Total Invested Amount', known(rows, (row) => row.data.invested)], ['Current Portfolio Value', portfolioValueLabel(summary, rows),
+      ['Total Invested Amount', money(add(rows, (row) => row.data.invested))], ['Current Portfolio Value', portfolioKpiValue(summary, rows),
         summary?.statement_value_count ? summary.statement_value_count + ' recorded statement value(s) included when no current valuation is available' : undefined],
       ['Total Investments', rows.length], ['Categories', new Set(rows.map((row) => row.category)).size],
       ['Financial Goals', goals.length], ['Goal Target Amount', money(targets)],
-      ['Allocated to Goals', portfolioValueLabel(allocatedSummary, assigned),
+      ['Allocated to Goals', portfolioKpiValue(allocatedSummary, assigned),
         allocatedSummary?.statement_value_count ? allocatedSummary.statement_value_count + ' statement value(s) included' : undefined],
       ['Highest Goal', money(Math.max(0, ...goals.map((row) => row.data.target)))],
     ]} />
@@ -205,7 +195,7 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
       {onUpload && <button onClick={onUpload}>⇧ Upload Statement PDF</button>}
     </Heading>
     <Metrics items={[
-      ['Investment Records', rows.length], ['Current / Statement Value', portfolioValueLabel(summary, rows),
+      ['Investment Records', rows.length], ['Current / Statement Value', portfolioKpiValue(summary, rows),
         summary?.statement_value_count ? summary.statement_value_count + ' recorded statement value(s) included when no current valuation is available' : undefined],
       ['Categories', new Set(rows.map((row) => row.category)).size], ['Without Current Value', currentTotal(rows).missing],
     ]} />
@@ -227,7 +217,7 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
   </>;
 }
 
-export function GoalsPage({ goals, investments, account, onEdit, onDelete, onUnassign, label = 'Client Portal', owner, createHint, summary, children }) {
+export function GoalsPage({ goals, investments, account, onEdit, onDelete, onUnassign, label = 'Client Portal', owner, summary, children }) {
   const [detailId, setDetailId] = useState(null);
   const detail = goals.find((goal) => goal.id === detailId);
   const totals = goals.map((goal) => {
@@ -246,11 +236,11 @@ export function GoalsPage({ goals, investments, account, onEdit, onDelete, onUna
   const average = measurable.length ? Math.round(add(measurable, (item) => item.percent) / measurable.length) + '%' : '0%';
   return <>
     <Heading label={label} title="Financial Goals" description="Set a target and track the investments assigned to it.">
-      {onEdit && <button className="portal-primary" onClick={() => onEdit(null)} disabled={Boolean(createHint)} title={createHint}>＋ Create Goal</button>}
+      {onEdit && <button className="portal-primary" onClick={() => onEdit(null)}>＋ Create Goal</button>}
     </Heading>
     {children}
     <Metrics items={[
-      ['Total Goals', goals.length], ['Target Amount', money(target)], ['Allocated Value', portfolioValueLabel(allocatedSummary, assigned),
+      ['Total Goals', goals.length], ['Target Amount', money(target)], ['Allocated Value', portfolioKpiValue(allocatedSummary, assigned),
         allocatedSummary?.statement_value_count ? allocatedSummary.statement_value_count + ' statement value(s) included' : undefined],
       ['Highest Goal', money(Math.max(0, ...goals.map((goal) => goal.data.target)))],
       ['Completed Goals', goals.filter((goal) => goal.data.status === 'Completed').length], ['Average Known Progress', average],

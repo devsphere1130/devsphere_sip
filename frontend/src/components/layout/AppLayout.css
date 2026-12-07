@@ -1,8 +1,19 @@
-.app-layout { min-height: 100vh; }
-.app-layout__main { margin-left: 250px; min-height: 100vh; background: var(--color-white); }
+.app-layout { --sidebar-width: 250px; min-height: 100vh; }
+.app-layout__main { margin-left: var(--sidebar-width); min-height: 100vh; background: var(--color-white); }
 /* Every page uses the full width of the screen. Pages limit their own text and forms where a long line would be hard to read. */
 .app-layout__content { padding: 36px 40px 48px; }
 .app-layout__backdrop { display: none; }
+
+.app-layout__sidebar-bar { display: none; }
+
+@media (min-width: 901px) {
+  .app-layout--sidebar-closed .app-layout__main { margin-left: 0; }
+  .app-layout--sidebar-closed .sidebar { display: none; }
+  .app-layout__sidebar-bar { display: block; position: sticky; top: 0; z-index: 20; padding: 8px 16px; background: var(--color-white); border-bottom: 1px solid #dce3ed; }
+  .app-layout__open-sidebar { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 7px 10px; border: 1px solid #dce3ed; border-radius: 8px; background: var(--color-white); color: var(--color-blue); font-weight: 650; cursor: pointer; }
+  .app-layout__open-sidebar:hover { background: #f2f5fa; }
+  .app-layout__open-sidebar:focus-visible { outline: 2px solid #816023; outline-offset: 2px; }
+}
 
 @media (max-width: 900px) {
   .app-layout__main { margin-left: 0; }

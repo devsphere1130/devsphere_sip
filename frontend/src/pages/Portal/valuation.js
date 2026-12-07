@@ -35,6 +35,11 @@ export function portfolioValueLabel(summary, rows) {
   return valuationMoney(value) + (summary.missing_count ? ' known' : '');
 }
 
+export function portfolioKpiValue(summary, rows) {
+  const value = summary ? summary.total_value ?? summary.known_value : currentTotal(rows).value;
+  return valuationMoney(value ?? '0.00');
+}
+
 const frequency = ['Monthly', 'Quarterly', 'Half-yearly', 'Yearly'];
 const reference = ['Issuer terms reference'];
 const statement = [['Statement date'], ['Statement balance']];
@@ -53,7 +58,7 @@ const investmentTerms = {
 
 export function valuationFields(kind, category, policyType) {
   if (kind === 'policy') {
-    return [['Policy document date'], ['Policy status on document'], ...(policyType === 'ULIP' ? [['Fund identifier (SFIN)']] : [])];
+    return [['Policy document date'], ...(policyType === 'ULIP' ? [['Fund identifier (SFIN)']] : [])];
   }
   return kind === 'investment' ? [...statement, ...(investmentTerms[category] ?? [])] : [];
 }

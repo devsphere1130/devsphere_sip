@@ -1,19 +1,20 @@
+import { isPolicyStatusDetail } from './recordSchemas.js';
 import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
-import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, latestValue, localDateKey, memberName, nextPremiumDue, PREMIUM_DUE_NOTE, money, policyGroup, recordsOf, statementValue } from './data.js';
+import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, latestValue, localDateKey, memberName, nextPremiumDue, PREMIUM_DUE_NOTE, money, policyGroup, recordsOf, statementValue, toCalendarDate } from './data.js';
 import { portalRequest } from './api.js';
 import { PolicyOverview } from './PolicyOverview.jsx';
 import { ValuationNotes, ValuationStatus, valuationEntries } from './ValuationView.jsx';
-import { currentTotalLabel, valuationMoney } from './valuation.js';
+import { portfolioKpiValue, valuationMoney } from './valuation.js';
 
 const navFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 6 });
 const formatNav = (value) => value > 0 ? navFormat.format(value) : 'Pending';
 
-export function HoldingTable({ rows, account, onFieldChange, disabled, emptyMessage }) {
+export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled, emptyMessage }) {
   const family = account?.role === 'family';
   return <div className="portal-holding-table"><Table scrollLabel="Holdings table" keepHeadings={Boolean(emptyMessage)}
-    headings={[...(family ? ['Family member'] : []), 'Scheme / ISIN', 'Closing units', 'Statement NAV', 'Latest NAV',
+    headings={[...(ownerFor ? ['Client account'] : family ? ['Family member'] : []), 'Scheme / ISIN', 'Closing units', 'Statement NAV', 'Latest NAV',
     'NAV change', 'Statement value', 'Latest estimated value', 'Value change', 'NAV date', 'Source']}
     rows={rows.map((row, index) => {
       const hasUnits = Number(row.data.units) > 0;
@@ -25,7 +26,7 @@ export function HoldingTable({ rows, account, onFieldChange, disabled, emptyMess
         value={row.data[key] ?? ''} disabled={disabled}
         onChange={(event) => onFieldChange(index, key, event.target.value)} />;
       return [row.id, [
-        ...(family ? [memberName(account, row.member)] : []),
+        ...(ownerFor ? [ownerFor(row)] : family ? [memberName(account, row.member)] : []),
         onFieldChange ? <div className="portal-ocr-scheme">
           {edit('name', 'Scheme name', { required: true, maxLength: 250 })}
           {edit('isin', 'ISIN', { maxLength: 12, placeholder: 'ISIN (optional)' })}
@@ -54,8 +55,8 @@ export function useHoldingValuations(rows, { account, admin, member, preview }) 
   const [refresh, setRefresh] = useState(0);
   const [quotes, setQuotes] = useState(null);
   const holdings = rows.map((row) => [row.id, row.updated_at]);
-  const endpoint = admin || preview ? 'accounts/' + account.id + '/holding-valuations/' : 'holding-valuations/';
-  const requestKey = JSON.stringify([endpoint, member, holdings, Boolean(preview), refresh, account.id]);
+  const endpoint = account && (admin || preview) ? 'accounts/' + account.id + '/holding-valuations/' : 'holding-valuations/';
+  const requestKey = JSON.stringify([endpoint, member, holdings, Boolean(preview), refresh, account?.id]);
   const current = quotes?.key === requestKey ? quotes : null;
   useEffect(() => {
     const [url, owner, requestedHoldings, isPreview] = JSON.parse(requestKey);
@@ -80,7 +81,7 @@ export function useHoldingValuations(rows, { account, admin, member, preview }) 
   return { valued, current, refreshQuotes: () => setRefresh((value) => value + 1) };
 }
 
-function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload }) {
+function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload, ownerFor }) {
   const { valued, current, refreshQuotes } = useHoldingValuations(rows, { account, admin, member, preview });
   const missingStatementNav = valued.filter((row) => !(row.data.statement_nav > 0)).length;
   const missingLatestNav = valued.filter((row) => !(row.data.latest_nav > 0)).length;
@@ -94,24 +95,22 @@ function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, 
     {rows.length > 0 && (!current ? <p role="status">Looking up Latest NAV by ISIN…</p>
       : missingLatestNav > 0 && <p>{missingLatestNav} {missingLatestNav === 1 ? 'holding is' : 'holdings are'} missing Latest NAV from AMFI.</p>)}
     {current?.notice && <p role="status">{current.notice}</p>}
-    <HoldingTable rows={valued} account={account} emptyMessage={emptyMessage} />
+    <HoldingTable rows={valued} account={account} ownerFor={ownerFor} emptyMessage={emptyMessage} />
     {rows.length > 0 && <p>AMFI valuations use the closing units reported in the CAS. A stale valuation may omit later transactions.</p>}
   </Panel>;
 }
 
-export function HoldingPage({ rows, account, openUpload, admin, member, preview, children }) {
-  const emptyMessage = admin && !account ? 'Select a client account to see its holdings.'
-    : openUpload ? 'No holdings yet. Upload a CAS PDF to populate this table.'
-      : 'No holdings imported for this selection.';
+export function HoldingPage({ rows, account, openUpload, admin, member, preview, children, ownerFor }) {
+  const emptyMessage = openUpload ? 'No holdings yet. Upload a CAS PDF to populate this table.'
+    : 'No holdings imported for this selection.';
   return <>
     <Heading label={admin ? undefined : 'Client Portal'} title={admin ? 'Mutual Fund Holdings' : 'Mutual Fund Analysis'}
       description="Compare statement NAV against the latest available NAV.">
-      {(admin || openUpload) && <button className="portal-primary" disabled={!openUpload} onClick={openUpload}>⇧ Upload MF CAS PDF</button>}
+      {openUpload && <button className="portal-primary" onClick={openUpload}>⇧ Upload MF CAS PDF</button>}
     </Heading>
     {children}
-    {account ? <HoldingsResults key={account.id} rows={rows} account={account} member={member} preview={preview}
-      admin={admin} emptyMessage={emptyMessage} openUpload={openUpload} />
-      : <Panel title="Holdings · 0 schemes"><HoldingTable rows={[]} emptyMessage={emptyMessage} /></Panel>}
+    <HoldingsResults key={account?.id ?? 'all'} rows={rows} account={account} member={member} preview={preview}
+      admin={admin} emptyMessage={emptyMessage} openUpload={openUpload} ownerFor={ownerFor} />
   </>;
 }
 
@@ -229,7 +228,7 @@ export function Overview({ account, rows, documents, go, onUpload, member, previ
       </Panel>}
     </div>
     {report && allowed('investment') && <Panel title="Investment and Goal Summary"><Metrics items={[
-      ['Investments', recordsOf(rows, 'investment').length], ['Current value', currentTotalLabel(recordsOf(rows, 'investment'))],
+      ['Investments', recordsOf(rows, 'investment').length], ['Current value', portfolioKpiValue(null, recordsOf(rows, 'investment'))],
       ['Financial goals', recordsOf(rows, 'goal').length], ['Total target amount', money(add(recordsOf(rows, 'goal'), (row) => row.data.target))],
     ]} /></Panel>}
     {report && <Panel title="Uploaded Documents"><DocumentTable documents={documents} accountById={() => account} showAccount={false} filePrefix={() => ''} /></Panel>}
@@ -255,8 +254,7 @@ const displayAnnualPremium = (row) => {
 
 function PolicyDetails({ row, client, onClose }) {
   const data = row.data;
-  const policy = row.valuation?.policy;
-  const additional = detailEntries(data.details).filter(([, value]) => value);
+  const additional = detailEntries(data.details).filter(([name, value]) => value && !isPolicyStatusDetail(name) && !/^(?:last )?policy document date$/i.test(name.trim()));
   return <Modal title={data.name} onClose={onClose}>
     <div className="portal-form">
       <h3>Policy Overview</h3>
@@ -278,8 +276,7 @@ function PolicyDetails({ row, client, onClose }) {
       <h3>Source and Verification</h3>
       <Details entries={[
         ['Source', row.document ? 'Reviewed PDF extraction' : 'Manual entry'], ['Document', row.document_name],
-        ['Policy status', policy?.status ?? 'Status unconfirmed'],
-        ['Last policy document date', dateLabel(policy?.document_date)], ['Last updated', dateLabel(row.updated_at)],
+        ['Last updated', dateLabel(row.updated_at)],
       ]} />
       {data.notes && <><h3>Notes</h3><p className="portal-policy-notes">{data.notes}</p></>}
     </div>
@@ -342,7 +339,6 @@ function PolicyListing({ rows, clientFor, actionsFor }) {
     ['Policy start', ({ data }) => dateLabel(data.start_date)],
     ['Next Premium Due', ({ data }) => <PremiumDue data={data} />],
     ['Maturity / Expiry', ({ data }) => dateLabel(data.maturity_date)],
-    ['Policy status', (row) => row.valuation?.policy?.status ?? 'Status unconfirmed'],
     ['Source PDF', (row) => (row.document ? <span title="Imported from this PDF after review">{row.document_name}</span> : 'Manual entry')],
   ];
   const listed = rows.map((row) => ({
@@ -391,12 +387,17 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
   });
   const selected = filters.type ? matchingRows.filter(({ data }) => data.policy_type === filters.type) : matchingRows;
   const summaryRows = group ? groupRows : selected;
+  const annualisedTotal = group ? add(summaryRows, annualPremium) : 0;
   const upcomingRenewals = group ? summaryRows.map((row) => nextPremiumDue(row.data, localDate).date)
     .filter((date) => date && date >= localDate) : [];
   const nextRenewal = upcomingRenewals.sort()[0];
   const nextRenewalCount = nextRenewal ? upcomingRenewals.filter((date) => date === nextRenewal).length : 0;
-  const nextMaturity = group && summaryRows.map((row) => row.data.maturity_date).filter((date) => date && date >= localDate).sort()[0];
-  const single = group && add(summaryRows.filter((row) => row.data.frequency === 'Single'), (row) => row.data.premium);
+  const policyEndDates = group ? summaryRows.map((row) => toCalendarDate(row.data.maturity_date)).filter(Boolean).sort() : [];
+  const upcomingEndDate = policyEndDates.find((date) => date >= localDate);
+  const policyEndDate = upcomingEndDate ?? policyEndDates.at(-1);
+  const endDateType = group === 'life' ? 'maturity' : 'expiry';
+  const endDateLabel = upcomingEndDate ? 'Nearest ' + endDateType : policyEndDate ? 'Last ' + endDateType : endDateType[0].toUpperCase() + endDateType.slice(1);
+  const singlePremiumPolicies = group ? summaryRows.filter((row) => row.data.frequency === 'Single') : [];
   const typeCounts = new Map();
   for (const { data } of matchingRows) {
     const type = data.policy_type;
@@ -458,7 +459,7 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
       <Metrics items={[
         [group === 'life' ? 'Life / ULIP Policies' : POLICY_GROUP_LABELS[group] + ' Policies', summaryRows.length],
         [group === 'general' ? 'Coverage / IDV' : 'Stated Cover', money(add(summaryRows, (row) => row.data.cover))],
-        ['Annualised Premium', money(add(summaryRows, annualPremium)), 'Recurring premiums only'],
+        ['Annualised Premium', money(annualisedTotal), 'Recurring premiums only'],
         ['Upcoming Renewal', dateLabel(nextRenewal), nextRenewal
           ? `${nextRenewalCount} ${nextRenewalCount === 1 ? 'policy' : 'policies'} due on this date`
           : 'No upcoming renewal date found'],
@@ -467,8 +468,10 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
         <Bars title="Stated cover comparison" rows={summaryRows.map((row) => [row.data.name, row.data.cover])} />
         <Bars title="Annual premium comparison" rows={summaryRows.filter((row) => annualPremium(row) > 0).map((row) => [row.data.name, annualPremium(row)])} />
       </div>
-      <Panel title="Policy Quick Facts"><Details entries={[[ 'Nearest maturity', dateLabel(nextMaturity) ],
-        ['Single premiums', money(single)], ['Categories represented', new Set(summaryRows.map((row) => row.data.policy_type)).size]]} /></Panel>
+      <Panel title="Policy Quick Facts"><Details entries={[[endDateLabel, policyEndDate ? dateLabel(policyEndDate) : 'No date recorded'],
+        ['Annualised Premium', money(annualisedTotal)],
+        ...(singlePremiumPolicies.length ? [['Single premiums', money(add(singlePremiumPolicies, (row) => row.data.premium))]] : []),
+        ['Categories represented', new Set(summaryRows.map((row) => row.data.policy_type)).size]]} /></Panel>
     </> : <PolicyOverview rows={selected} dueSoonCount={selected.filter(({ data }) => isDueSoon(nextPremiumDue(data, localDate).date)).length}
       activeGroup={filters.category || (filters.type ? policyGroup({ data: { policy_type: filters.type } }) : null)}>
       {filtersPanel}

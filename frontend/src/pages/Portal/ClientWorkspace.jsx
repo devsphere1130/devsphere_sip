@@ -47,7 +47,7 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
   const policies = recordsOf(rows, 'policy');
   const coverage = recordsOf(rows, 'coverage')[0];
   const open = (kind, row = null) => setModal({ kind, row, member });
-  const upload = (kind, owner = member) => setModal({ kind, member: owner, upload: true });
+  const upload = (kind, owner = kind === 'holding' ? selectedMember : member) => setModal({ kind, member: owner, upload: true });
   const onSaved = () => { setModal(null); setError(''); reload(); };
 
   async function remove(row) {

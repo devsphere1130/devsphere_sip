@@ -55,7 +55,7 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
   const currentPage = available.includes(page) ? page : nav[0]?.[0];
   const module = currentPage ? pageModule(currentPage) : '';
   const clientMode = !admin || preview;
-  const categoryOptions = clientMode ? module === 'investment' : currentPage === 'masters';
+  const categoryOptions = clientMode && module === 'investment';
   // The member directory and investment assignment form need the household's records.
   const resourceMember = ['members', 'investment'].includes(module) ? null : member;
   const view = [base, module].join(':');

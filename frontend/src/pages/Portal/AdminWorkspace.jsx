@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileText, Plus, Search, TrendingUp, UserCheck, Users } from 'lucide-react';
 import { AccountTypeBadge, Badge, ErrorText, Field, PasswordInput, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
-import { ADMIN_PATH, ALL_PERMISSIONS, MODULES, MODULE_PAGES, RELATIONSHIPS, moduleCount, add, annualPremium, dateLabel, known, memberName, money, options, recordsOf, scoped } from './data.js';
+import { ADMIN_PATH, ALL_PERMISSIONS, MODULES, MODULE_PAGES, RELATIONSHIPS, moduleCount, add, annualPremium, dateLabel, memberName, money, options, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
 import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage, useHoldingValuations } from './Portfolio.jsx';
+import { AccountPicker } from './AccountPicker.jsx';
 import { HoldingsWorkspace } from './HoldingsWorkspace.jsx';
 import { GoalsPage, InvestmentDashboard, InvestmentDetail, InvestmentTable } from './Investments.jsx';
-import { portfolioValueLabel, valuationMoney } from './valuation.js';
+import { portfolioKpiValue, valuationMoney } from './valuation.js';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
-import { Masters } from './Masters.jsx';
 import { confirmAction, confirmDelete, errorAlert, successAlert } from './alerts.js';
 import './dashboard.css';
 
@@ -343,56 +343,6 @@ function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions
   </>;
 }
 
-function accountMatches(row, query) {
-  const terms = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const values = [row.name, row.email, row.username, row.id].map((value) => String(value ?? '').toLowerCase());
-  return terms.every((term) => values.some((value) => value.includes(term)));
-}
-
-function AccountPicker({ accounts, selected, setSelected, label = 'Select client account', all = false, autoSelectSingle = false, inlineOptions = false }) {
-  const [query, setQuery] = useState('');
-  const normalizedQuery = query.trim().toLowerCase();
-  const matching = accounts.filter((row) => accountMatches(row, normalizedQuery));
-  const current = accounts.find((row) => String(row.id) === String(selected));
-  const visibleAccounts = current && !matching.some((row) => row.id === current.id) ? [current, ...matching] : matching;
-  const emptyChoice = normalizedQuery && !matching.length ? 'No matching accounts' : all ? 'All Clients' : 'Choose an account';
-  const choices = [
-    [[ '', emptyChoice ]],
-    ...visibleAccounts.map((row) => [row.id, row.name + ' · ' + row.id]),
-  ];
-  const updateQuery = (value) => {
-    setQuery(value);
-    if (!autoSelectSingle || !value.trim()) return;
-    const results = accounts.filter((row) => accountMatches(row, value.trim()));
-    if (results.length === 1) setSelected(String(results[0].id));
-    else if (selected && !results.some((row) => String(row.id) === String(selected))) setSelected('');
-  };
-  const searchFeedback = normalizedQuery && (matching.length === 0 ? 'No matching client accounts.'
-    : matching.length === 1 ? autoSelectSingle ? matching[0].name + ' selected.' : '1 matching account. Choose it from the list.'
-      : `${matching.length} matching accounts. Choose one from the list.`);
-  const searchField = <Field label="Search clients"><span className="portal-account-search">
-    <span className="portal-search-input"><Search size={16} aria-hidden="true" />
-      <input type="search" placeholder="Name, email, or ID (e.g. jay-1)" value={query}
-        onChange={(event) => updateQuery(event.target.value)} />
-    </span>
-    {searchFeedback && <small role="status">{searchFeedback}</small>}
-  </span></Field>;
-  if (inlineOptions) return <div className="portal-account-picker portal-account-picker--inline">
-    {searchField}
-    <div className="portal-account-results" role="group" aria-label="Matching client accounts">
-      {matching.length ? matching.map((row) => <button key={row.id} type="button" className="portal-account-result"
-        aria-pressed={String(selected) === String(row.id)} onClick={() => setSelected(String(row.id))}>
-        <span>{row.name} · {row.id}</span>{row.email && <small>{row.email}</small>}
-      </button>) : <p className="portal-empty">No matching client accounts.</p>}
-    </div>
-  </div>;
-  return <div className="portal-account-picker">
-    {searchField}
-    <Select label={label} value={selected} title={current ? current.name + ' · ' + current.id : all ? 'All Clients' : 'Choose an account'}
-      onChange={(event) => { setSelected(event.target.value); setQuery(''); }} choices={choices} />
-  </div>;
-}
-
 function PermissionEditor({ account, reload }) {
   const [permissions, setPermissions] = useState(account.permissions);
   const [error, setError] = useState('');
@@ -512,14 +462,21 @@ function FamilyDetail({ account, workspace, edit, onMember, onUpload, go }) {
   </>;
 }
 
+const portfolioActions = {
+  manual: { title: 'Choose account for manual entry', label: 'Add Manually', kind: 'investment', type: 'record' },
+  upload: { title: 'Choose account for statement upload', label: 'Upload Statement PDF', kind: 'investment', type: 'upload' },
+  goal: { title: 'Choose account for financial goal', label: 'Create Goal', kind: 'goal', type: 'record' },
+};
+
 export function AdminWorkspace({ page, accounts, selected, setSelected, workspace, categories, reload, go }) {
   const [modal, setModal] = useState(null);
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState('');
   const [investmentSearch, setInvestmentSearch] = useState('');
   const [investmentPage, setInvestmentPage] = useState(1);
-  const [investmentAccountAction, setInvestmentAccountAction] = useState(null);
-  const [investmentAccountSelection, setInvestmentAccountSelection] = useState('');
+  const [accountAction, setAccountAction] = useState(null);
+  const [actionAccountId, setActionAccountId] = useState('');
+  const portfolioAction = portfolioActions[accountAction];
   const byId = (id) => accounts.find((row) => row.id === Number(id));
   const account = byId(selected);
   const ownerName = (row) => {
@@ -531,20 +488,20 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
   const goAccount = (row, next) => { setSelected(String(row.id)); go(next); };
   const openDocument = (row) => goAccount({ id: row.account_id }, documentPages[row.kind]);
   const openUpload = (kind, member = null) => account && setModal({ account, kind, member, type: 'upload' });
-  const requestInvestmentAction = (action) => {
-    setInvestmentAccountSelection(selected || '');
-    setInvestmentAccountAction(action);
+  const requestPortfolioAction = (action) => {
+    setActionAccountId(selected || '');
+    setAccountAction(action);
   };
-  const continueInvestmentAction = () => {
-    const owner = byId(investmentAccountSelection);
-    if (!owner || !investmentAccountAction) return;
+  const continuePortfolioAction = () => {
+    const owner = byId(actionAccountId);
+    if (!owner || !portfolioAction) return;
     setSelected(String(owner.id));
-    setInvestmentSearch('');
-    setInvestmentPage(1);
-    setInvestmentAccountAction(null);
-    setModal(investmentAccountAction === 'upload'
-      ? { account: owner, kind: 'investment', type: 'upload' }
-      : { account: owner, row: null, kind: 'investment', type: 'record' });
+    if (portfolioAction.kind === 'investment') {
+      setInvestmentSearch('');
+      setInvestmentPage(1);
+    }
+    setAccountAction(null);
+    setModal({ account: owner, row: null, kind: portfolioAction.kind, type: portfolioAction.type });
   };
   const onPolicy = (row) => setModal({ account: row ? byId(row.account) : account, row, policyPage: page, kind: 'policy', type: 'record' });
   const records = account ? workspace.records.filter((row) => row.account === account.id) : workspace.records;
@@ -624,8 +581,8 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         onView={openDocument} />;
       break;
     case 'funds':
-      content = <HoldingsWorkspace key={account?.id ?? 'none'} accounts={accounts} account={account} onSelectAccount={setSelected}
-        rows={account ? recordsOf(records, 'holding') : []}
+      content = <HoldingsWorkspace accounts={accounts} account={account} onSelectAccount={setSelected}
+        rows={recordsOf(records, 'holding')}
         documents={workspace.documents.filter((row) => row.kind === 'holding' && row.account_id === account?.id)}
         reload={reload} />;
       break;
@@ -645,8 +602,10 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       content = <GoalsPage key={selected} goals={recordsOf(records, 'goal')} investments={recordsOf(records, 'investment')}
         account={account} label="Administration" owner={ownerName}
         summary={goalInvestmentSummary}
-        createHint={account ? undefined : 'Select a client account first'}
-        onEdit={(row) => setModal({ account: row ? byId(row.account) : account, row, kind: 'goal', type: 'record' })}
+        onEdit={(row) => {
+          if (!row) requestPortfolioAction('goal');
+          else setModal({ account: byId(row.account), row, kind: 'goal', type: 'record' });
+        }}
         onDelete={deleteGoal} onUnassign={unassignGoal}>
         <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all /></Panel>
       </GoalsPage>;
@@ -675,16 +634,16 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       </div>;
       content = <>
         <Heading title="Client Investment Portfolios" description="Inspect client investments, sources, and member ownership.">
-          <button className="portal-primary" type="button" onClick={() => requestInvestmentAction('manual')}>
+          <button className="portal-primary" type="button" onClick={() => requestPortfolioAction('manual')}>
             <Plus size={16} aria-hidden="true" /> Add Manually
           </button>
-          <button type="button" onClick={() => requestInvestmentAction('upload')}>
+          <button type="button" onClick={() => requestPortfolioAction('upload')}>
             <FileText size={16} aria-hidden="true" /> Upload Statement PDF
           </button>
         </Heading>
         <Metrics items={[
-          ['Investments', investments.length], ['Total Invested', known(investments, (row) => row.data.invested)],
-          ['Current Value', portfolioValueLabel(investmentSummary, investments),
+          ['Investments', investments.length], ['Total Invested', money(add(investments, (row) => row.data.invested))],
+          ['Current Value', portfolioKpiValue(investmentSummary, investments),
             investmentSummary?.statement_value_count ? investmentSummary.statement_value_count + ' statement value(s) included' : undefined],
           ['Categories', new Set(investments.map((row) => row.category)).size],
         ]} />
@@ -704,9 +663,6 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       </>;
       break;
     }
-    case 'masters':
-      content = <Masters categories={categories} reload={reload} />;
-      break;
     case 'policies':
     case 'insurance-life':
     case 'insurance-health':
@@ -725,20 +681,20 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     <ErrorText message={error} />
     {content}
     {detail && <InvestmentDetail row={detail} account={byId(detail.account)} onClose={() => setDetail(null)} />}
-    {investmentAccountAction && <Modal title={investmentAccountAction === 'upload' ? 'Choose account for statement upload' : 'Choose account for manual entry'}
-      onClose={() => setInvestmentAccountAction(null)}>
+    {portfolioAction && <Modal title={portfolioAction.title}
+      onClose={() => setAccountAction(null)}>
       <div className="portal-form">
         {accounts.length ? <>
-          <p>Choose the client account that owns this investment. Search by client name, email, or ID.</p>
-          <AccountPicker accounts={accounts} selected={investmentAccountSelection}
-            setSelected={setInvestmentAccountSelection} autoSelectSingle inlineOptions />
+          <p>Choose the client account for this {portfolioAction.kind === 'goal' ? 'goal' : 'investment'}. Search by client name, email, or ID.</p>
+          <AccountPicker accounts={accounts} selected={actionAccountId}
+            setSelected={setActionAccountId} autoSelectSingle inlineOptions />
           <div className="portal-actions">
-            <button type="button" className="portal-primary" disabled={!byId(investmentAccountSelection)}
-              onClick={continueInvestmentAction}>
-              Continue to {investmentAccountAction === 'upload' ? 'Upload Statement PDF' : 'Add Manually'}
+            <button type="button" className="portal-primary" disabled={!byId(actionAccountId)}
+              onClick={continuePortfolioAction}>
+              Continue to {portfolioAction.label}
             </button>
           </div>
-        </> : <p>Create a client account before adding or uploading an investment.</p>}
+        </> : <p>Create a client account before {portfolioAction.kind === 'goal' ? 'creating a goal' : 'adding or uploading an investment'}.</p>}
       </div>
     </Modal>}
     {modal?.type === 'account' && <AccountEditor account={modal.account} role={modal.role} onClose={() => setModal(null)}
@@ -751,8 +707,8 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       investments={modal.kind === 'goal' ? recordsOf(workspace.records, 'investment').filter((row) => row.account === modal.account.id) : []}
       prefix={prefixFor(modal.account)}
       onClose={() => setModal(null)} onSaved={onSaved} />
-      : <Modal title="Add Insurance Policy" onClose={() => setModal(null)}><div className="portal-form">
-        {modal.row || !accounts.length ? <p>{modal.row ? 'The policy account could not be found.' : 'Create a client account before adding a policy.'}</p>
+      : <Modal title={modal.kind === 'goal' ? 'Financial Goal' : 'Add Insurance Policy'} onClose={() => setModal(null)}><div className="portal-form">
+        {modal.row || !accounts.length ? <p>{modal.row ? 'The record account could not be found.' : 'Create a client account before adding a policy.'}</p>
           : <AccountPicker accounts={accounts} selected="" setSelected={(id) => {
             const owner = byId(id);
             if (owner) setModal({ ...modal, account: owner });
