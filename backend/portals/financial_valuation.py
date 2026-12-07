@@ -67,9 +67,9 @@ class Valuation:
         self.result = {
             'record_id': record.pk, 'product_category': category,
             'source_document': {'id': record.document_id, 'name': record.document.name} if record.document_id else None,
-            'statement_value': None, 'statement_date': None, 'current_value': None, 'valuation_date': None,
+            'statement_value': None, 'statement_date': None, 'current_value': None, 'display_value': None, 'valuation_date': None,
             'method': None, 'rate_source': None, 'inputs': {}, 'status': 'UNAVAILABLE',
-            'warnings': [], 'missing_requirements': [], 'comparison': None, 'maturity': None,
+            'warnings': [], 'missing_requirements': [], 'comparison': None, 'invested_difference': None, 'maturity': None,
         }
 
     def require(self, *fields):
@@ -583,4 +583,12 @@ def value_record(record, today, *, amfi_quote=None, quotes=()):
                 certificate_valuation(ctx, 'KVP' if category == KVP else 'NSC')
             elif category == BONDS:
                 bonds_valuation(ctx, reported, quotes)
+            base_value = ctx.result['current_value']
+            if base_value is None:
+                base_value = ctx.result['statement_value']
+            ctx.result['display_value'] = base_value
+            base_amount = decimal_value(base_value)
+            invested = decimal_value(record.data.get('invested'))
+            if base_amount is not None and invested is not None:
+                ctx.result['invested_difference'] = money(base_amount - invested)
     return ctx.result

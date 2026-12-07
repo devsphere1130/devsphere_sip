@@ -5,6 +5,7 @@ import { portalRequest } from './api.js';
 import { HoldingPage, MemberCards, Overview, PolicyPage } from './Portfolio.jsx';
 import { GoalsPage, InvestmentDashboard, InvestmentManagement } from './Investments.jsx';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
+import { confirmDelete, errorAlert, successAlert } from './alerts.js';
 
 const initialOf = (name) => (name.trim()[0] || '?').toUpperCase();
 
@@ -40,6 +41,7 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
   const documents = member ? workspace.documents.filter((row) => row.member_id === member) : workspace.documents;
   const investments = recordsOf(workspace.records, 'investment');
   const ownInvestments = scoped(investments, member);
+  const investmentSummary = member ? workspace.investment_summary?.members?.[member] : workspace.investment_summary;
   const goals = recordsOf(rows, 'goal');
   const holdings = recordsOf(rows, 'holding');
   const policies = recordsOf(rows, 'policy');
@@ -49,21 +51,24 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
   const onSaved = () => { setModal(null); setError(''); reload(); };
 
   async function remove(row) {
-    if (!window.confirm('Delete ' + row.data.name + '?')) return;
+    if (!await confirmDelete(row.data.name)) return;
     try {
       await portalRequest('records/' + row.kind + '/' + row.id + '/', { method: 'DELETE' });
+      await successAlert('Deleted successfully', row.data.name);
       reload();
     } catch (failure) {
-      setError(failure.message);
+      await errorAlert(failure.message);
     }
   }
 
   async function unassign(goal, row) {
+    if (!await confirmDelete(row.data.name + ' from this goal')) return;
     try {
       await portalRequest('records/goal/' + goal.id + '/investments/' + row.id + '/', { method: 'DELETE' });
+      await successAlert('Removed from goal', row.data.name);
       reload();
     } catch (failure) {
-      setError(failure.message);
+      await errorAlert(failure.message);
     }
   }
 
@@ -98,15 +103,17 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
         onDelete={!readonly ? remove : undefined} onUpload={canUpload('insurance') ? () => upload('policy') : undefined} />;
       break;
     case 'investment-dashboard':
-      content = <InvestmentDashboard rows={ownInvestments} goals={goals} account={account} go={go} />;
+      content = <InvestmentDashboard rows={ownInvestments} goals={goals} account={account} go={go} summary={investmentSummary} />;
       break;
     case 'investment-management':
       content = <InvestmentManagement rows={ownInvestments} categories={categories} account={account}
+        summary={investmentSummary}
         onEdit={!readonly ? (row) => open('investment', row) : undefined}
         onUpload={canUpload('investment') ? () => upload('investment') : undefined} onDelete={!readonly ? remove : undefined} />;
       break;
     case 'investment-goals':
-      content = <GoalsPage goals={goals} investments={ownInvestments} account={account} onEdit={!readonly ? (row) => open('goal', row) : undefined}
+      content = <GoalsPage goals={goals} investments={ownInvestments} account={account} summary={investmentSummary}
+        onEdit={!readonly ? (row) => open('goal', row) : undefined}
         onDelete={!readonly ? remove : undefined} onUnassign={!readonly ? unassign : undefined} />;
       break;
     case 'reports':

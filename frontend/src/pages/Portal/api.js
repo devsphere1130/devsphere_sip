@@ -75,7 +75,7 @@ export async function portalRequest(url, { method = 'GET', data, params, publicR
 export async function portalLogin(credentials, remember) {
   const tokens = await portalRequest('login/', { method: 'POST', data: credentials, publicRequest: true });
   clearPortalSession();
-  if (credentials.role === 'admin') {
+  if (tokens.role === 'admin') {
     saveAdvisorSession(tokens, credentials.identifier, remember);
     return { role: 'admin' };
   }

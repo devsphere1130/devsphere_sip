@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { ArrowRight, FileText, Lock, Mail, ShieldCheck, TrendingUp, Users } from 'lucide-react';
 import logo from '../../assets/images/logo-small.png';
 import InputField from '../../components/common/InputField.jsx';
 import ForgotPasswordModal from './ForgotPasswordModal.jsx';
 import { logout } from '../../services/authService.js';
-import { validateLogin } from '../../utils/validators.js';
 import { portalLogin } from '../Portal/api.js';
 import { ADMIN_PATH } from '../Portal/data.js';
 import './LoginPage.css';
@@ -16,18 +15,9 @@ const FEATURES = [
   { icon: Users, title: 'Family planner', text: 'Plan for the whole household, not one account' },
 ];
 
-const SIGN_IN_ROLES = [
-  ['admin', 'Administrator'],
-  ['client', 'Individual Client'], ['family', 'Family Portal'],
-];
-
 export default function LoginPage() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const selected = SIGN_IN_ROLES.find(([id]) => id === searchParams.get('role')) ?? SIGN_IN_ROLES[0];
-  const [role, label] = selected;
-  const emailOnly = role === 'admin';
-  const [form, setForm] = useState({ email: '', password: '', remember: false });
+  const [form, setForm] = useState({ identifier: '', password: '', remember: false });
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -42,8 +32,8 @@ export default function LoginPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setServerError('');
-    const found = emailOnly ? validateLogin(form) : {
-      ...(!form.email.trim() && { email: 'Enter your email or username.' }),
+    const found = {
+      ...(!form.identifier.trim() && { identifier: 'Enter your email or username.' }),
       ...(!form.password && { password: 'Enter your password.' }),
     };
     setErrors(found);
@@ -52,7 +42,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const account = await portalLogin({
-        role, identifier: form.email, password: form.password,
+        identifier: form.identifier, password: form.password,
       }, form.remember);
       if (account.role !== 'admin') logout();
       navigate(account.role === 'admin' ? ADMIN_PATH : '/portal/' + account.role, { replace: true });
@@ -62,14 +52,6 @@ export default function LoginPage() {
       setLoading(false);
     }
   };
-
-  function selectRole(next) {
-    if (next === role) return;
-    setErrors({});
-    setServerError('');
-    setForm((previous) => ({ ...previous, email: '', password: '' }));
-    setSearchParams(next === 'admin' ? {} : { role: next }, { replace: true });
-  }
 
   return (
     <main className="login">
@@ -98,30 +80,23 @@ export default function LoginPage() {
 
       <section className="login__form-wrap">
         <form className="login__form" onSubmit={handleSubmit} noValidate>
-          <span className="login__eyebrow">{label} sign in</span>
+          <span className="login__eyebrow">Secure sign in</span>
           <h2>Welcome back</h2>
-          <p className="login__sub">Choose your workspace and sign in.</p>
-
-          <div className="login__roles" role="group" aria-label="Workspace">
-            {SIGN_IN_ROLES.map(([id, name]) => (
-              <button key={id} type="button" aria-pressed={role === id} disabled={loading}
-                onClick={() => selectRole(id)}>{name}</button>
-            ))}
-          </div>
+          <p className="login__sub">Sign in with your account email or username and password.</p>
 
           {serverError && <div className="login__alert" role="alert">{serverError}</div>}
 
           <InputField
-            id="email"
-            name="email"
-            type={emailOnly ? 'email' : 'text'}
-            label={emailOnly ? 'Email' : 'Email or username'}
+            id="identifier"
+            name="identifier"
+            type="text"
+            label="Email or username"
             icon={Mail}
-            placeholder={emailOnly ? 'you@example.com' : 'Email or username'}
+            placeholder="you@example.com or username"
             autoComplete="username"
-            value={form.email}
+            value={form.identifier}
             onChange={handleChange}
-            error={errors.email}
+            error={errors.identifier}
           />
 
           <InputField
@@ -135,7 +110,7 @@ export default function LoginPage() {
             value={form.password}
             onChange={handleChange}
             error={errors.password}
-            labelAside={emailOnly && <button type="button" className="login__forgot" onClick={() => setResetOpen(true)}>Forgot password?</button>}
+            labelAside={form.identifier.includes('@') && <button type="button" className="login__forgot" onClick={() => setResetOpen(true)}>Administrator password reset</button>}
           />
 
           <label className="login__remember">
@@ -154,7 +129,7 @@ export default function LoginPage() {
         </form>
       </section>
 
-      {resetOpen && <ForgotPasswordModal email={form.email} onClose={() => setResetOpen(false)} />}
+      {resetOpen && <ForgotPasswordModal email={form.identifier} onClose={() => setResetOpen(false)} />}
     </main>
   );
 }

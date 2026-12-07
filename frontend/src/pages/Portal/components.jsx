@@ -23,14 +23,28 @@ export function Metrics({ items }) {
   ))}</div>;
 }
 
-export function Table({ headings, rows, empty = 'No records found.', scrollLabel, keepHeadings = false }) {
+const tablePageSize = 10;
+
+export function Table({ headings, rows = [], empty = 'No records found.', scrollLabel, keepHeadings = false }) {
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(rows.length / tablePageSize));
+  const currentPage = Math.min(page, pages);
+  const visibleRows = rows.length > tablePageSize
+    ? rows.slice((currentPage - 1) * tablePageSize, currentPage * tablePageSize)
+    : rows;
+  useEffect(() => setPage(1), [rows.length]);
   if (!rows.length && !keepHeadings) return <p className="portal-empty">{empty}</p>;
-  return <div className="portal-table-wrap" role={scrollLabel ? 'region' : undefined}
-    aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}><table>
-    <thead><tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
-    <tbody>{rows.length ? rows.map(([key, cells]) => <tr key={key}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)
-      : <tr><td className="portal-table-empty" colSpan={headings.length}>{empty}</td></tr>}</tbody>
-  </table></div>;
+  return <>
+    <div className="portal-table-wrap" role={scrollLabel ? 'region' : undefined}
+      aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}><table>
+      <thead><tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
+      <tbody>{visibleRows.length
+        ? visibleRows.map(([key, cells]) => <tr key={key}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)
+        : <tr><td className="portal-table-empty" colSpan={headings.length}>{empty}</td></tr>}
+      </tbody>
+    </table></div>
+    {rows.length > tablePageSize && <Pager page={currentPage} setPage={setPage} total={rows.length} size={tablePageSize} itemLabel="rows" />}
+  </>;
 }
 
 // Password box with a show/hide eye button; use it inside <Field label="…">.
@@ -99,13 +113,18 @@ export function Modal({ title, onClose, children, wide = false }) {
   </dialog>;
 }
 
-export function Pager({ page, setPage, total, size }) {
+export function Pager({ page, setPage, total, size, showSinglePage = false, itemLabel }) {
   const pages = Math.max(1, Math.ceil(total / size));
-  if (pages === 1) return null;
-  return <div className="portal-actions portal-pager">
-    <button disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-    <span>Page {page} of {pages}</span>
-    <button disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+  if (pages === 1 && !showSinglePage) return null;
+  const first = total ? (page - 1) * size + 1 : 0;
+  const last = Math.min(page * size, total);
+  return <div className={'portal-actions portal-pager' + (itemLabel ? ' portal-pager--with-count' : '')}>
+    {itemLabel && <span className="portal-pager-count">{total ? `Showing ${first}–${last} of ${total} ${itemLabel}` : `0 ${itemLabel}`}</span>}
+    <div className="portal-actions portal-pager-controls">
+      <button disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+      <span>Page {page} of {pages}</span>
+      <button disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+    </div>
   </div>;
 }
 
@@ -131,7 +150,7 @@ function sliceRows(rows) {
 }
 
 // Part-of-whole chart. `progress` draws the first slice against a neutral "remaining" slice and shows its share in the centre.
-export function Donut({ title, rows, currency = true, progress, empty = 'No data to display.' }) {
+export function Donut({ title, rows, currency = true, progress, empty = 'No data to display.', note }) {
   const slices = progress ? rows : sliceRows(rows);
   const total = slices.reduce((sum, [, amount]) => sum + amount, 0);
   const format = (amount) => currency ? moneyLabel(amount) : amount.toLocaleString('en-IN');
@@ -157,7 +176,9 @@ export function Donut({ title, rows, currency = true, progress, empty = 'No data
     </li>)}
       {progress?.note && <li className="portal-donut-note"><small>{progress.note}</small></li>}
     </ul>
-  </div> : <p className="portal-empty">{empty}</p>}</Panel>;
+  </div> : <p className="portal-empty">{empty}</p>}
+    {note && <p className="portal-muted">{note}</p>}
+  </Panel>;
 }
 
 const moneyLabel = (value) => value.toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
