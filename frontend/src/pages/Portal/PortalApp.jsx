@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Calculator, Car, ChevronDown, FileText, Heart, HeartPulse, LayoutDashboard, LogOut, Shield, Target,
+  TrendingUp, UsersRound, Wallet } from 'lucide-react';
 import logo from '../../assets/images/logo-small.png';
 import { getAccessToken, logout as logoutAdvisor } from '../../services/authService.js';
 import { clearPortalSession, hasPortalSession, portalRequest } from './api.js';
@@ -9,30 +11,76 @@ import { AdminWorkspace } from './AdminWorkspace.jsx';
 import { ClientWorkspace } from './ClientWorkspace.jsx';
 import './portal.css';
 
+const PORTAL_NAV_ICONS = {
+  dashboard: LayoutDashboard,
+  members: UsersRound,
+  mutual: TrendingUp,
+  'investment-dashboard': LayoutDashboard,
+  'investment-management': Wallet,
+  'investment-goals': Target,
+  insurance: Shield,
+  'insurance-life': Heart,
+  'insurance-health': HeartPulse,
+  'insurance-general': Car,
+  reports: FileText,
+};
+
 function Sidebar({ account, base, page, nav, open, onClose, onLogout }) {
   const [expanded, setExpanded] = useState({});
+  const topLevel = nav.filter(([id]) => id === 'dashboard');
+  const sections = [
+    ['accounts', 'Accounts', UsersRound, nav.filter(([id]) => id === 'members')],
+    ['portfolios', 'Portfolios', Wallet, nav.filter(([id]) => !['dashboard', 'members', 'reports'].includes(id))],
+    ['tools', 'Tools', Calculator, nav.filter(([id]) => id === 'reports')],
+  ];
+
+  function navItem([id, label, , children]) {
+    const Icon = PORTAL_NAV_ICONS[id] ?? FileText;
+    const childActive = children?.some(([child]) => child === page);
+    const isOpen = expanded[id] ?? Boolean(childActive || page === id);
+    const parentActive = childActive ? !isOpen : page === id;
+    const target = base + '/' + id;
+    return <div key={id}>
+      <div className="portal-nav-row">
+        <Link to={target} onClick={onClose} aria-current={parentActive ? 'page' : undefined}>
+          <Icon className="portal-nav-icon" size={16} aria-hidden="true" /><span>{label}</span>
+        </Link>
+        {children && <button type="button" aria-expanded={isOpen} aria-label={'Toggle ' + label}
+          onClick={() => setExpanded({ ...expanded, [id]: !isOpen })}>
+          <ChevronDown size={15} aria-hidden="true" />
+        </button>}
+      </div>
+      {children && isOpen && <ul>{children.map(([child, title]) => {
+        const ChildIcon = PORTAL_NAV_ICONS[child] ?? FileText;
+        return <li key={child}><Link to={base + '/' + child} aria-current={page === child ? 'page' : undefined} onClick={onClose}>
+          <ChildIcon className="portal-nav-icon" size={14} aria-hidden="true" /><span>{title}</span>
+        </Link></li>;
+      })}</ul>}
+    </div>;
+  }
+
   return <aside id="portal-sidebar" className={'portal-sidebar' + (open ? ' is-open' : '')}>
     <div className="portal-brand"><img src={logo} alt="" /><div><strong>MNS</strong><small>FINANCIAL SERVICES</small><em>Fund Analyser</em></div></div>
     <div className="portal-kicker">My Portfolio</div>
-    <nav aria-label="Portal navigation">{nav.map(([id, label, icon, children]) => {
-      const isOpen = expanded[id] ?? true;
-      const target = base + '/' + id;
-      // When one of its sub-pages is open, the sub-page carries the highlight unless the group is collapsed.
-      const childActive = children?.some(([child]) => child === page);
-      const parentActive = childActive ? !isOpen : page === id;
-      return <div key={id}>
-        <div className="portal-nav-row"><Link to={target} onClick={onClose} aria-current={parentActive ? 'page' : undefined}>
-          <span aria-hidden="true">{icon}</span>{label}
-        </Link>{children && <button aria-expanded={isOpen} aria-label={'Toggle ' + label}
-          onClick={() => setExpanded({ ...expanded, [id]: !isOpen })}>⌄</button>}</div>
-        {children && isOpen && <ul>{children.map(([child, title]) => <li key={child}><Link to={base + '/' + child}
-          aria-current={page === child ? 'page' : undefined} onClick={onClose}>{title}</Link></li>)}</ul>}
-      </div>;
-    })}</nav>
-    <footer><strong>{account.name}</strong><small>{account.email}</small><button onClick={onLogout}>⇥ Sign Out</button></footer>
+    <nav aria-label="Portal navigation">
+      {topLevel.map(navItem)}
+      {sections.map(([id, label, GroupIcon, items]) => {
+        if (!items.length) return null;
+        const active = items.some(([item, , , children]) => item === page || children?.some(([child]) => child === page));
+        const isOpen = expanded[id] ?? active;
+        const groupId = 'portal-nav-group-' + id;
+        return <section className="portal-nav-group" key={id}>
+          <button type="button" className="portal-nav-group__heading" aria-expanded={isOpen} aria-controls={groupId}
+            onClick={() => setExpanded({ ...expanded, [id]: !isOpen })}>
+            <GroupIcon size={14} aria-hidden="true" /><span>{label}</span><ChevronDown size={15} aria-hidden="true" />
+          </button>
+          <div id={groupId} role="group" aria-label={label} hidden={!isOpen}>{items.map(navItem)}</div>
+        </section>;
+      })}
+    </nav>
+    <footer><strong>{account.name}</strong><small>{account.email}</small><button onClick={onLogout}><LogOut size={16} /> Sign Out</button></footer>
   </aside>;
 }
-
 function PortalWorkspace({ actor, page, previewId, onLogout }) {
   const admin = actor.role === 'admin';
   const preview = admin && Boolean(previewId);

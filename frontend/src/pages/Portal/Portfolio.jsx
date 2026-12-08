@@ -142,7 +142,7 @@ export function DocumentTable({ documents, accountById, showAccount = true, onVi
     })} empty="No matching documents." />;
 }
 
-export function MemberCards({ account, workspace, onView, onEdit, onUpload, valuationSummaries, valuationsReady }) {
+export function MemberCards({ account, workspace, onView, onEdit, onUpload, viewLabel = 'View Portfolio', valuationSummaries, valuationsReady }) {
   return <div className="portal-cards">{account.members.map((member) => {
     const rows = workspace.records.filter((row) => row.member === member.id);
     const holdings = recordsOf(rows, 'holding');
@@ -162,7 +162,7 @@ export function MemberCards({ account, workspace, onView, onEdit, onUpload, valu
       <p>MF estimated value <strong>{estimatedValue}</strong></p>
       <p>Annual premium <strong>{money(add(policies, annualPremium))}</strong></p>
       <div className="portal-actions">
-        <button className="portal-primary" onClick={() => onView(member.id)}>View Portfolio</button>
+        <button className="portal-primary" onClick={() => onView(member.id)}>{viewLabel}</button>
         {onEdit && <button onClick={() => onEdit(member)}>Edit</button>}
         {onUpload && <button onClick={() => onUpload(member.id)}>⇧ Upload</button>}
       </div>
