@@ -138,3 +138,5 @@ export function schemaFor(kind, { policyType = '', categoryName = '' } = {}) {
 }
 
 export const detailNamesFor = (kind, key) => (kind === 'policy' ? POLICY_DETAILS[key] : INVESTMENT_DETAILS[key]) ?? [];
+
+export const isPolicyStatusDetail = (name) => /^policy status(?: on document)?$/i.test(name.trim());

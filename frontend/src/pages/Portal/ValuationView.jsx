@@ -1,6 +1,16 @@
 import { Badge } from './components.jsx';
-import { dateLabel } from './data.js';
+import { dateLabel, money } from './data.js';
 import { valuationLabel, valuationMoney } from './valuation.js';
+
+export function InvestmentValue({ row: { data, valuation } }) {
+  if (valuation?.current_value != null) {
+    return <>{valuationMoney(valuation.current_value)}
+      {valuation.valuation_date && <small>{dateLabel(valuation.valuation_date)}</small>}</>;
+  }
+  if (valuation?.statement_value == null && data.value == null) return valuationMoney(null);
+  return <>{valuation?.statement_value == null ? money(data.value) : valuationMoney(valuation.statement_value)}
+    <small>Statement value{valuation?.statement_date && ' · ' + dateLabel(valuation.statement_date)}</small></>;
+}
 
 export function ValuationStatus({ status }) {
   const tone = status === 'VERIFIED' ? 'green' : status === 'NEEDS_REVIEW' ? 'red' : 'gold';

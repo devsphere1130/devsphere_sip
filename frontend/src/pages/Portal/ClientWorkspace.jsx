@@ -1,13 +1,52 @@
 import { useState } from 'react';
-import { Badge, ErrorText, Heading } from './components.jsx';
-import { investmentPages, memberName, recordsOf, scoped } from './data.js';
+import { UsersRound } from 'lucide-react';
+import { Badge, ErrorText, Heading, Metrics, Panel } from './components.jsx';
+import { add, annualPremium, dateLabel, investmentPages, memberName, money, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
-import { HoldingPage, MemberCards, Overview, PolicyPage } from './Portfolio.jsx';
+import { Details, HoldingPage, MemberCards, Overview, PolicyPage } from './Portfolio.jsx';
 import { GoalsPage, InvestmentDashboard, InvestmentManagement } from './Investments.jsx';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
 import { confirmDelete, errorAlert, successAlert } from './alerts.js';
 
 const initialOf = (name) => (name.trim()[0] || '?').toUpperCase();
+
+function memberPortfolioPage(account) {
+  if (account.permissions.includes('dashboard')) return 'dashboard';
+  if (account.permissions.includes('mutual')) return 'mutual';
+  if (account.permissions.includes('insurance')) return 'insurance';
+  const investments = investmentPages(account);
+  if (investments.length) return investments[0][0];
+  if (account.permissions.includes('reports')) return 'reports';
+  return null;
+}
+
+function FamilyMemberDetails({ member, workspace, onBack, onViewPortfolio }) {
+  const rows = workspace.records.filter((row) => row.member === member.id);
+  const holdings = recordsOf(rows, 'holding');
+  const policies = recordsOf(rows, 'policy');
+  const documents = workspace.documents.filter((row) => row.member_id === member.id);
+  return <>
+    <Heading label="Family Portal" title={member.name} description="Family member profile and portfolio summary.">
+      <button type="button" onClick={onBack}>Back to family members</button>
+    </Heading>
+    <Panel title="Member details">
+      <Details entries={[
+        ['Relationship', member.relationship], ['Date of birth', dateLabel(member.birth_date)],
+        ['Email', member.email], ['Phone', member.phone], ['Status', member.active ? 'Active' : 'Inactive'],
+      ]} />
+    </Panel>
+    <Panel title="Portfolio summary">
+      <Metrics items={[
+        ['Mutual fund schemes', holdings.length], ['Insurance policies', policies.length],
+        ['Investments and goals', rows.filter((row) => ['investment', 'goal'].includes(row.kind)).length],
+        ['Documents', documents.length], ['Annual premium', money(add(policies, annualPremium))],
+      ]} />
+      {onViewPortfolio && <div className="portal-actions"><button type="button" className="portal-primary" onClick={onViewPortfolio}>
+        View Portfolio
+      </button></div>}
+    </Panel>
+  </>;
+}
 
 function FamilyScope({ account, member, setMember, go }) {
   const count = account.members.length;
@@ -35,6 +74,7 @@ function FamilyScope({ account, member, setMember, go }) {
 export function ClientWorkspace({ page, account, member, selectedMember = member, setMember, workspace, categories, reload, go, readonly }) {
   const [modal, setModal] = useState(null);
   const [error, setError] = useState('');
+  const [memberDetailId, setMemberDetailId] = useState(null);
   const family = account.role === 'family';
   const canUpload = (module) => !readonly && account.permissions.includes('upload') && account.permissions.includes(module);
   const rows = scoped(workspace.records, member);
@@ -46,9 +86,17 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
   const holdings = recordsOf(rows, 'holding');
   const policies = recordsOf(rows, 'policy');
   const coverage = recordsOf(rows, 'coverage')[0];
+  const memberDetail = account.members.find((item) => item.id === memberDetailId);
   const open = (kind, row = null) => setModal({ kind, row, member });
-  const upload = (kind, owner = member) => setModal({ kind, member: owner, upload: true });
+  const upload = (kind, owner = kind === 'holding' ? selectedMember : member) => setModal({ kind, member: owner, upload: true });
   const onSaved = () => { setModal(null); setError(''); reload(); };
+
+  function openMemberPortfolio(id) {
+    const destination = memberPortfolioPage(account);
+    if (!destination) return;
+    setMember(id);
+    go(destination);
+  }
 
   async function remove(row) {
     if (!await confirmDelete(row.data.name)) return;
@@ -75,20 +123,22 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
   let content;
   switch (page) {
     case 'members':
-      content = <>
-        <Heading label="Family Portal" title="My Family Members" description="View each member’s financial profile.">
-          {canUpload('mutual') && <button className="portal-primary" onClick={() => upload('holding')}>⇧ Upload Member CAS</button>}
-        </Heading>
-        <div className="portal-hero"><div><Badge tone="gold">{account.members.length} registered members</Badge><h2>{account.name}</h2></div></div>
-        <MemberCards account={account} workspace={workspace} onView={(id) => {
-          setMember(id);
-          if (account.permissions.includes('dashboard')) go('dashboard');
-          else if (account.permissions.includes('mutual')) go('mutual');
-          else if (account.permissions.includes('insurance')) go('insurance');
-          else if (investmentPages(account).length) go(investmentPages(account)[0][0]);
-          else if (account.permissions.includes('reports')) go('reports');
-        }} onUpload={canUpload('mutual') ? (id) => upload('holding', id) : undefined} />
-      </>;
+      content = memberDetail ? <FamilyMemberDetails member={memberDetail} workspace={workspace}
+        onBack={() => setMemberDetailId(null)}
+        onViewPortfolio={memberPortfolioPage(account) ? () => openMemberPortfolio(memberDetail.id) : undefined} />
+        : <>
+          <Heading label="Family Portal" title="My Family Members" description="View each member's financial profile." />
+          <div className="portal-hero portal-family-hero">
+            <div className="portal-family-hero__identity">
+              <span className="portal-family-hero__avatar" aria-hidden="true">{initialOf(account.name)}</span>
+              <div><small>Family account</small><h2>{account.name}</h2></div>
+            </div>
+            <Badge tone="gold"><UsersRound size={15} aria-hidden="true" />
+              {account.members.length} registered {account.members.length === 1 ? 'member' : 'members'}
+            </Badge>
+          </div>
+          <MemberCards account={account} workspace={workspace} viewLabel="View Details" onView={setMemberDetailId} />
+        </>;
       break;
     case 'mutual':
       content = <HoldingPage rows={holdings} account={account} member={member} preview={readonly}

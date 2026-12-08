@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { portalRequest } from './api.js';
+import { SearchAccountPicker } from './AccountPicker.jsx';
 import { AccountTypeBadge, Badge, ErrorText, Field, Modal, PasswordInput, Select, Table } from './components.jsx';
 import { Details, HoldingTable } from './Portfolio.jsx';
 import { agreesWithSelection } from './documentType.js';
-import { POLICY_DETAILS, SCHEMAS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues } from './recordSchemas.js';
-import { currentAmount, valuationFields, valuationMoney } from './valuation.js';
+import { POLICY_DETAILS, SCHEMAS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues, isPolicyStatusDetail } from './recordSchemas.js';
+import { valuationFields } from './valuation.js';
 import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup, toCalendarDate } from './data.js';
+import { InvestmentValue } from './ValuationView.jsx';
 import { successAlert } from './alerts.js';
 
 const purchaseDate = 'Purchase date';
@@ -58,6 +60,10 @@ function readFields(form, fields, prefix = '') {
 function readDetailFields(form, fields, prefix = '') {
   return Object.fromEntries(Object.entries(readFields(form, fields, prefix)).map(([key, value]) => [key, value ?? '']));
 }
+
+const savedPolicyStatus = (details) => Object.fromEntries(
+  Object.entries(details ?? {}).filter(([name]) => isPolicyStatusDetail(name)),
+);
 
 function investmentFormDetails(category, details = {}) {
   const terms = new Map(valuationFields('investment', category));
@@ -115,7 +121,7 @@ function GoalAssignments({ investments, row, member, account, selected, setSelec
       return [item.id, [
         <input type="checkbox" aria-label={'Assign ' + item.data.name} checked={assigned} disabled={otherGoal || otherMember}
           onChange={() => setSelected(assigned ? selected.filter((id) => id !== item.id) : [...selected, item.id])} />,
-        <>{item.data.name}<small>{memberName(account, item.member)}</small></>, valuationMoney(currentAmount(item)),
+        <>{item.data.name}<small>{memberName(account, item.member)}</small></>, <InvestmentValue row={item} />,
         <Badge tone={otherGoal || otherMember ? 'gold' : ''}>{otherGoal ? 'Already Assigned' : otherMember ? 'Other Member' : assigned ? 'Assigned Here' : 'Available'}</Badge>,
       ]];
     })} empty="No investment records are available." /></fieldset>;
@@ -143,7 +149,7 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
   const details = values.details ?? {};
   const terms = new Map(valuationFields(kind, categoryName, policyType));
   const extra = kind === 'investment' ? (categoryName ? investmentFormDetails(categoryName, details) : [])
-    : [...new Set([...extraNames, ...terms.keys(), ...Object.keys(details)])].map((name) => {
+    : [...new Set([...extraNames, ...terms.keys(), ...Object.keys(details)])].filter((name) => kind !== 'policy' || !isPolicyStatusDetail(name)).map((name) => {
     const choices = terms.get(name);
     const options = choices && [...new Set([...choices, details[name]].filter(Boolean))];
     return [name, name, options ?? (isDateDetail(name) ? 'date' : 'text')];
@@ -176,6 +182,7 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
       Object.entries(legacyDates).forEach(([name, value]) => { if (!data.details[name]) data.details[name] = value; });
       if (kind === 'investment') investmentDetailsAfterEdit(categoryName, values, data, data.details);
       data.details = Object.fromEntries(Object.entries(data.details).filter(([, value]) => value !== ''));
+      if (kind === 'policy') Object.assign(data.details, savedPolicyStatus(details));
     }
     if (kind === 'investment' && recordData.source_pages) data.source_pages = recordData.source_pages;
     if (showLedger) data.ppf_transactions = form.get('ppf_transactions');
@@ -207,7 +214,7 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
         choices={[[ '', 'Select a policy category' ], ...options(policyTypes)]} required />}
       <DataFields fields={fields} values={{ frequency: 'Yearly', status: 'Not Started', ...values }} />
       {kind === 'policy' && <Details entries={[
-        ['Annualised Premium', annualised], ['Verification', <Badge tone="gold">Unverified</Badge>],
+        ['Annualised Premium', annualised],
       ]} />}
       {extra.length > 0 && <fieldset key={kind === 'investment' ? categoryName : kind}><legend>{kind === 'policy' ? 'Policy details' : categoryName + ' Details'}</legend>
         <DataFields fields={extra} values={detailValues} prefix="detail:" />
@@ -285,7 +292,8 @@ function SchemeSummary({ schemes, folios }) {
   </details>;
 }
 
-export function UploadForm({ kind, account, initialMember, categories: initialCategories, prefix, onClose, onSaved }) {
+export function UploadForm({ kind, account, initialMember, categories: initialCategories, prefix, onClose, onSaved, accountOptions, onAccountChange }) {
+  const [choosingOwner, setChoosingOwner] = useState(false);
   const [member, setMember] = useState(initialMember || null);
   const [category, setCategory] = useState('');
   const [file, setFile] = useState(null);
@@ -301,9 +309,10 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   const categories = master.categories;
   const activeName = categories.find((item) => item.id === Number(category))?.name;
   const holding = kind === 'holding';
+  const family = account.role === 'family';
   const fields = kind === 'policy' ? [['policy_type', 'Policy Category', POLICY_TYPES, true], ...policyFields] : [];
-  const canExtract = Boolean(file && (kind !== 'investment' || (category && !master.loading && !master.error))
-    && (account.role !== 'family' || member));
+  const canExtract = Boolean(file && !choosingOwner && (kind !== 'investment' || (category && !master.loading && !master.error))
+    && (!family || member));
   const [storageOn, setStorageOn] = useState(false);
   const [keepCopy, setKeepCopy] = useState(false);
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
@@ -431,6 +440,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
           const formFields = kind === 'investment' ? investmentFields(activeName, formValues) : fields;
           const submitted = readFields(form, formFields, index + ':');
           const details = readDetailFields(form, detailFields, index + ':detail:');
+          if (kind === 'policy') Object.assign(details, savedPolicyStatus(values.details));
           if (kind === 'investment') {
             investmentDetailsAfterEdit(activeName, formValues, submitted, details);
           }
@@ -488,6 +498,28 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     }
   }
 
+  function changeOwner(id) {
+    setChoosingOwner(!id);
+    if (!id || id === String(account.id)) return;
+    onAccountChange(id);
+    setMember(null);
+    setDraft(null);
+    setError('');
+    setPassword('');
+    setPasswordOpen(false);
+    setScanRequested(false);
+    setKeepCopy(false);
+  }
+
+  function changeMember(value) {
+    if (value === member) return;
+    setMember(value);
+    setDraft(null);
+    setError('');
+    setScanRequested(false);
+    setKeepCopy(false);
+  }
+
   function chooseFile(next) {
     setFile(next);
     setDraft(null);
@@ -506,18 +538,22 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
 
   return <Modal title={'Upload ' + kindNames[kind] + ' PDF'} onClose={busy ? undefined : imported.size ? finish : onClose} wide={draft?.rows.length > 0}>
     <form className="portal-form" onSubmit={(event) => extract(event, scanRequested)}>
-      <div className="portal-upload-owner">
-        <div><small>Statement owner</small><strong>{account.name}</strong>
+      {accountOptions && <SearchAccountPicker label="Select client account" accounts={accountOptions}
+        selected={choosingOwner ? '' : String(account.id)} setSelected={changeOwner} disabled={extractionLocked} />}
+      {!choosingOwner && <div className="portal-upload-owner">
+        <div><small>{holding ? family ? "Family account" : "Client account" : "Statement owner"}</small><strong>{account.name}</strong>
           {member && <span>{memberName(account, member)}</span>}</div>
         <AccountTypeBadge role={account.role} />
-      </div>
-      <OwnerSelect account={account} member={member} onChange={(value) => {
-        setMember(value);
-        setDraft(null);
-        setError('');
-        setScanRequested(false);
-      }} disabled={extractionLocked} />
-      {account.role === 'family' && !member && <small>Select the family member whose name is on the document.</small>}
+      </div>}
+      {!choosingOwner && family && holding && account.members.length > 0 && (
+        <SearchAccountPicker familyMember label="Select family member" accounts={account.members} selected={String(member ?? '')}
+          setSelected={(id) => changeMember(Number(id) || null)} disabled={extractionLocked} />
+      )}
+      {!choosingOwner && family && !holding && (
+        <OwnerSelect account={account} member={member} onChange={changeMember} disabled={extractionLocked} />
+      )}
+      {!choosingOwner && family && !member && <small>{account.members.length
+        ? "Select the family member whose name is on the document." : "Add a family member before uploading a statement."}</small>}
       {kind === 'investment' && <Select label="Investment category" choices={categoryChoices(categories, kind)}
         value={category} onChange={(event) => { setCategory(event.target.value); setDraft(null); }} disabled={extractionLocked || master.loading || Boolean(master.error)} />}
       {kind === 'investment' && !master.loading && !master.error && !categories.some((item) => item.kind === kind) && <p>No active categories available.</p>}
@@ -546,11 +582,11 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
           </button>}
       </div>
       {progress && <p role="status">{progress}</p>}
-      {draft && <details><summary>PDF preview · {draft.pages} pages ({draft.limit} processed)</summary>
+      {draft && !choosingOwner && <details><summary>PDF preview · {draft.pages} pages ({draft.limit} processed)</summary>
         <img className="portal-pdf-preview" src={draft.preview} alt="First page of the selected PDF" /></details>}
       <ErrorText message={error || master.error} />
     </form>
-    {draft?.rows.length > 0 && <form className="portal-form" onSubmit={confirm}>
+    {!choosingOwner && draft?.rows.length > 0 && <form className="portal-form" onSubmit={confirm}>
       <Badge tone="gold">Document-extracted · Unverified</Badge>
       <ExtractionNotes draft={draft} kind={kind} categoryName={activeName} />
         <div className="portal-actions"><button type="button" disabled={!file || extractionLocked}

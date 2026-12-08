@@ -5,9 +5,17 @@ const confirmColor = '#102544';
 const dangerColor = '#c62828';
 const alertTarget = () => document.querySelector('dialog[open]') ?? document.body;
 
+async function showAlert(options) {
+  // Keep the parent dialog mounted until SweetAlert restores page scrolling.
+  let finish;
+  const closed = new Promise((resolve) => { finish = resolve; });
+  const result = Swal.fire({ ...options, target: alertTarget(), didDestroy: finish });
+  const [answer] = await Promise.all([result, closed]);
+  return answer;
+}
+
 export async function confirmAction(title, text, confirmText = 'Continue') {
-  const result = await Swal.fire({
-    target: alertTarget(),
+  const result = await showAlert({
     title,
     text,
     icon: 'warning',
@@ -27,8 +35,7 @@ export function confirmDelete(name) {
 }
 
 export function successAlert(title, text) {
-  return Swal.fire({
-    target: alertTarget(),
+  return showAlert({
     title,
     text,
     icon: 'success',
@@ -38,8 +45,7 @@ export function successAlert(title, text) {
 }
 
 export function errorAlert(message) {
-  return Swal.fire({
-    target: alertTarget(),
+  return showAlert({
     title: 'Action could not be completed',
     text: message || 'Please try again.',
     icon: 'error',

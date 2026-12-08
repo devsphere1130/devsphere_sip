@@ -37,7 +37,7 @@ export const ADMIN_NAV = [
   ['extraction-quality', 'Extraction Quality', '◉'],
   ['families', 'Family Accounts', '♧'], ['permissions', 'Module Permissions', '⚿'],
   ['documents', 'Uploaded Documents', '▤'], ['funds', 'All MF Holdings', '↗'],
-  ['investments-dashboard', 'Investment Portfolio', '◈', ADMIN_INVESTMENT_PAGES], ['masters', 'Masters', '⚙'],
+  ['investments-dashboard', 'Investment Portfolio', '◈', ADMIN_INVESTMENT_PAGES],
   ['policies', 'All Policies', '⬡', INSURANCE_PAGES],
 ];
 
@@ -120,9 +120,6 @@ export function nextPremiumDue(data, today = localDateKey(new Date())) {
 export const PREMIUM_DUE_NOTE = { instalment: 'Next instalment (estimated)', renewal: 'Renewal date' };
 
 export const add = (rows, get) => rows.reduce((total, row) => total + (get(row) ?? 0), 0);
-export const known = (rows, get) => rows.some((row) => get(row) == null)
-  ? 'Pending · ' + money(add(rows, get)) + ' known'
-  : money(add(rows, get));
 export const recordsOf = (rows, kind) => rows.filter((row) => row.kind === kind);
 export const scoped = (rows, member) => member ? rows.filter((row) => row.member === member) : rows;
 export const annualPremium = ({ data }) => data.premium * ({ Monthly: 12, Quarterly: 4, 'Half-yearly': 2, Yearly: 1, Single: 0 }[data.frequency] ?? 0);

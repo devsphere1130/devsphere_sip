@@ -1,20 +1,48 @@
 import { useState } from 'react';
 import { FileText, UserRound, Users } from 'lucide-react';
-import { AccountTypeBadge, Badge, Field, Panel, Select, Table } from './components.jsx';
+import { AccountTypeBadge, Badge, Field, Modal, Panel, Select, Table } from './components.jsx';
 import { dateLabel, memberName } from './data.js';
 import { HoldingPage } from './Portfolio.jsx';
+import { SearchAccountPicker } from './AccountPicker.jsx';
 import { UploadForm } from './RecordForms.jsx';
 import './holdings.css';
 
 export function HoldingsWorkspace({ accounts, account, onSelectAccount, rows, documents, reload }) {
   const [member, setMember] = useState(null);
   const [upload, setUpload] = useState(false);
+  const [choosingAccount, setChoosingAccount] = useState(false);
+  const [uploadAccountId, setUploadAccountId] = useState('');
   const [notice, setNotice] = useState(null);
+  const uploadAccounts = accounts.filter((item) => item.role !== 'family' || item.members.length > 0);
+  const uploadAccount = uploadAccounts.find((item) => String(item.id) === uploadAccountId);
   const family = account?.role === 'family';
   const OwnerIcon = family ? Users : UserRound;
   const memberSelected = account?.members.some((person) => person.id === member) ? member : null;
+  const accountsById = new Map(accounts.map((item) => [item.id, item]));
+  function holdingOwner(row) {
+    const owner = accountsById.get(row.account);
+    return <><strong>{owner?.name ?? '—'}</strong>{row.member && <small>{memberName(owner, row.member)}</small>}</>;
+  }
   const visibleRows = rows.filter((row) => !memberSelected || row.member === memberSelected);
   const visibleDocuments = documents.filter((document) => !memberSelected || document.member_id === memberSelected);
+
+  function selectAccount(id) {
+    onSelectAccount(id);
+    setMember(null);
+    setNotice(null);
+  }
+
+  function requestUpload() {
+    setUploadAccountId(account && uploadAccounts.includes(account) ? String(account.id) : '');
+    setChoosingAccount(true);
+  }
+
+  function continueUpload() {
+    if (!uploadAccount) return;
+    if (account?.id !== uploadAccount.id) selectAccount(uploadAccountId);
+    setChoosingAccount(false);
+    setUpload(true);
+  }
 
   function saved(result) {
     setUpload(false);
@@ -25,12 +53,12 @@ export function HoldingsWorkspace({ accounts, account, onSelectAccount, rows, do
 
   return <>
     <HoldingPage rows={visibleRows} account={account} member={memberSelected} admin
-      openUpload={account && (!family || account.members.length) ? () => setUpload(true) : undefined}>
+      openUpload={requestUpload} ownerFor={account ? undefined : holdingOwner}>
       <Panel title="Statement owner">
         <div className="portal-holdings-fields">
           <Field label="Client account"><select aria-label="Client account" value={account?.id ?? ''}
-            onChange={(event) => onSelectAccount(event.target.value)} disabled={!accounts.length}>
-            <option value="">Choose an account</option>
+            onChange={(event) => selectAccount(event.target.value)} disabled={!accounts.length}>
+            <option value="">All Clients</option>
             {[['client', 'Individual accounts'], ['family', 'Family accounts']].map(([role, label]) => {
               const group = accounts.filter((item) => item.role === role);
               return group.length > 0 && <optgroup label={label} key={role}>
@@ -69,7 +97,20 @@ export function HoldingsWorkspace({ accounts, account, onSelectAccount, rows, do
           document.count, dateLabel(document.created_at), <Badge tone="gold">Reviewed · Unverified</Badge>,
         ]])} />
     </Panel>}
-    {upload && <UploadForm kind="holding" account={account} initialMember={memberSelected} categories={[]}
+    {choosingAccount && <Modal title="Choose account for MF CAS upload" onClose={() => setChoosingAccount(false)}>
+      <div className="portal-form">
+        {uploadAccounts.length > 0 ? <>
+          <SearchAccountPicker accounts={uploadAccounts} selected={uploadAccountId} setSelected={setUploadAccountId} />
+          <div className="portal-actions">
+            <button type="button" className="portal-primary" disabled={!uploadAccount} onClick={continueUpload}>
+              Continue to Upload MF CAS PDF
+            </button>
+          </div>
+        </> : <p>Add an individual account or a family account with a member to upload a statement.</p>}
+      </div>
+    </Modal>}
+    {upload && account && <UploadForm kind="holding" account={account} initialMember={memberSelected} categories={[]}
+      accountOptions={uploadAccounts} onAccountChange={selectAccount}
       prefix={'accounts/' + account.id + '/'} onClose={() => setUpload(false)} onSaved={saved} />}
   </>;
 }
