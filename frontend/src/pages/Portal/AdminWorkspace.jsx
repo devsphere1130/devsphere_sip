@@ -592,7 +592,7 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       content = <InvestmentDashboard key={selected} rows={recordsOf(records, 'investment')} goals={recordsOf(records, 'goal')}
         account={account} go={go} label="Administration" links={{ management: 'investments', goals: 'investments-goals' }}
         owner={ownerName} accountFor={(row) => byId(row.account)} summary={dashboardInvestmentSummary}>
-        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all /></Panel>
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all searchInsideDropdown /></Panel>
       </InvestmentDashboard>;
       break;
     }
