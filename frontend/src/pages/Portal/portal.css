@@ -254,6 +254,22 @@
 .portal .portal-investment-listing-search > .portal-field { width: min(340px, 42vw); }
 .portal-account-picker { display: grid; grid-template-columns: minmax(220px, .42fr) minmax(0, 1fr); gap: 12px; align-items: end;
   padding: 14px; border: 1px solid var(--p-line); border-radius: 11px; background: #f7f9fc; }
+.portal-account-picker--search-dropdown { position: relative; display: block; padding: 0; border: 0; background: transparent; }
+.portal-account-picker--search-dropdown .portal-field { display: grid; gap: 5px; }
+.portal .portal-account-trigger {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 40px;
+  padding: 8px 11px; border: 1px solid #cfd9e7; border-radius: 8px; background: #fff; color: var(--p-ink);
+  text-align: left; font: inherit; cursor: pointer;
+}
+.portal .portal-account-trigger:hover, .portal .portal-account-trigger[aria-expanded=true] { border-color: var(--p-gold); }
+.portal-account-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.portal-account-popover {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; display: grid; gap: 7px;
+  padding: 8px; border: 1px solid var(--p-line); border-radius: 9px; background: #fff; box-shadow: 0 8px 20px #0d203f1a;
+}
+.portal-account-popover .portal-search-input > input { width: 100%; min-height: 38px; padding-right: 10px; }
+.portal-account-popover .portal-account-results { max-height: 220px; gap: 2px; padding: 0; border: 0; background: #fff; }
+.portal-account-popover .portal-account-result[aria-selected=true] { border-color: #ead8b5; background: #fbf6ec; color: var(--p-navy); }
 .portal-account-picker .portal-field { min-width: 0; }
 .portal-account-picker select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .portal-account-picker--inline { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0; border: 0; background: transparent; }
