@@ -18,16 +18,27 @@ describe('portal valuation presentation', () => {
       .toBe('₹0.30 known');
   });
 
-  it('renders statement, current estimate, source, and review status in the existing investment table', () => {
+  it('keeps both values and the valuation date visible without a source column', () => {
     const row = { id: 1, category_name: 'Fixed Deposit (FD)', data: { name: 'Deposit', value: 8000 },
       valuation: { statement_value: '5000.00', current_value: '5500.00', comparison: '500.00',
         valuation_date: '2025-03-31', status: 'ESTIMATED', method: 'FD simple interest',
         rate_source: { name: 'Bank deposit advice' } } };
     const markup = renderToStaticMarkup(<InvestmentTable rows={[row]} onView={() => {}} />);
-    for (const text of ['₹5,000.00', '₹5,500.00', '₹500.00', 'Bank deposit advice', 'FD simple interest', 'Estimated']) {
+    for (const text of ['₹5,000.00', '₹5,500.00', '₹500.00', '31 Mar 2025']) {
       expect(markup).toContain(text);
     }
-    expect(markup).not.toContain('₹8,000.00');
+    expect(markup).not.toContain('\u20b98,000.00');
+    expect(markup).not.toContain('Bank deposit advice');
+  });
+
+  it('shows missing statement NAV separately from the latest quote', () => {
+    const row = { id: 1, category_name: 'Mutual Funds', data: { name: 'Example fund', value: 47631.97 },
+      valuation: { statement_value: '47631.97', current_value: '51544.32', inputs: { latest_nav: '108.534' },
+        statement_date: '2026-10-31', valuation_date: '2026-12-11' } };
+    const markup = renderToStaticMarkup(<InvestmentTable rows={[row]} listing onView={() => {}} />);
+    expect(markup).toContain('Statement NAV not recorded');
+    expect(markup).toContain('AMFI NAV ' + '\u20B9108.534');
+    expect(markup).toContain('31 Oct 2026');
   });
 
   it('shows both categories in one listing and labels a statement balance when no current valuation is available', () => {
@@ -39,10 +50,11 @@ describe('portal valuation presentation', () => {
     ];
     const markup = renderToStaticMarkup(<InvestmentTable rows={rows} listing onView={() => {}} />);
     const headers = [...markup.matchAll(/<th scope="col">(.*?)<\/th>/g)].map((match) => match[1]);
-    expect(headers).toEqual(['Investment', 'Category', 'Invested', 'Current Value', 'Difference', 'Investment Date',
-      'Maturity', 'Source', 'Actions']);
+    expect(headers).toEqual(['Investment', 'Category', 'Invested', 'Statement NAV / Value', 'Latest NAV / Value', 'Difference', 'Investment Date',
+      'Maturity', 'Actions']);
     expect(markup.match(/<table>/g)).toHaveLength(1);
     expect(markup).toContain('Example fund');
+    expect(markup).toContain('Statement NAV ' + '\u20B9100.25');
     expect(markup).toContain('PPF account');
     expect(markup).toContain('12 Apr 2018');
     expect(markup).toContain('₹15,000.00<small>Statement value</small>');

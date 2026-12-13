@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Calculator, Car, ChevronDown, FileText, Heart, HeartPulse, KeyRound, LayoutDashboard, LogOut,
-  PanelLeftClose, PieChart, Shield, Target, TrendingUp, UserRound, UsersRound, Wallet } from 'lucide-react';
+import { Car, ChevronDown, FileText, Heart, HeartPulse, KeyRound, LayoutDashboard, LogOut,
+  PanelLeftClose, Shield, Target, TrendingUp, UserRound, UsersRound, Wallet } from 'lucide-react';
 import logo from '../../assets/images/logo-small.png';
 import { logout, getUserEmail } from '../../services/authService.js';
 import { ADMIN_INVESTMENT_PAGES, ADMIN_PATH, INSURANCE_PAGES } from '../../pages/Portal/data.js';
@@ -21,7 +21,6 @@ const NAV_GROUPS = [
   { id: 'accounts', label: 'Accounts', icon: UsersRound, items: [
     { to: ADMIN_PATH + '/clients', label: 'Individual Clients', icon: UserRound },
     { to: ADMIN_PATH + '/families', label: 'Family Accounts', icon: UsersRound, related: [ADMIN_PATH + '/family-detail'] },
-    { to: '/client-reports', label: 'Client Reports', icon: FileText },
     { to: ADMIN_PATH + '/permissions', label: 'Module Permissions', icon: KeyRound },
   ] },
   { id: 'portfolios', label: 'Portfolios', icon: Wallet, items: [
@@ -30,10 +29,6 @@ const NAV_GROUPS = [
       children: ADMIN_INVESTMENT_PAGES.map(([page, label]) => ({ to: ADMIN_PATH + '/' + page, label })) },
     { to: ADMIN_PATH + '/policies', label: 'Insurance Policies', icon: Shield,
       children: INSURANCE_PAGES.map(([page, label]) => ({ to: ADMIN_PATH + '/' + page, label })) },
-  ] },
-  { id: 'tools', label: 'Tools', icon: Calculator, items: [
-    { to: '/calculators', label: 'Calculators', icon: Calculator },
-    { to: '/fund-analyzer', label: 'Fund Analyzer', icon: PieChart },
   ] },
 ];
 

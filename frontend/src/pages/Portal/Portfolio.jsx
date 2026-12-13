@@ -6,10 +6,7 @@ import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detai
 import { portalRequest } from './api.js';
 import { PolicyOverview } from './PolicyOverview.jsx';
 import { ValuationNotes, ValuationStatus, valuationEntries } from './ValuationView.jsx';
-import { portfolioKpiValue, valuationMoney } from './valuation.js';
-
-const navFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 6 });
-const formatNav = (value) => value > 0 ? navFormat.format(value) : 'Pending';
+import { formatNav, portfolioKpiValue, valuationMoney } from './valuation.js';
 
 export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled, emptyMessage }) {
   const family = account?.role === 'family';
@@ -52,18 +49,20 @@ export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled,
 }
 
 export function useHoldingValuations(rows, { account, admin, member, preview }) {
-  const [refresh, setRefresh] = useState(0);
+  const [refresh, setRefresh] = useState(null);
   const [quotes, setQuotes] = useState(null);
   const holdings = rows.map((row) => [row.id, row.updated_at]);
   const endpoint = account && (admin || preview) ? 'accounts/' + account.id + '/holding-valuations/' : 'holding-valuations/';
-  const requestKey = JSON.stringify([endpoint, member, holdings, Boolean(preview), refresh, account?.id]);
+  const scopeKey = JSON.stringify([endpoint, member, holdings, Boolean(preview)]);
+  const requestKey = JSON.stringify([scopeKey, refresh?.scope === scopeKey ? refresh.count : 0]);
   const current = quotes?.key === requestKey ? quotes : null;
   useEffect(() => {
-    const [url, owner, requestedHoldings, isPreview] = JSON.parse(requestKey);
+    const [scope, refreshCount] = JSON.parse(requestKey);
+    const [url, owner, requestedHoldings, isPreview] = JSON.parse(scope);
     if (!requestedHoldings.length) return;
     let active = true;
     portalRequest(url, {
-      method: 'POST', data: { member: owner ?? null },
+      method: 'POST', data: { member: owner ?? null, ...(refreshCount ? { refresh: true } : {}) },
       params: isPreview ? { preview: 1 } : undefined,
     }).then((result) => {
       if (active) setQuotes({ key: requestKey, ...result });
@@ -78,7 +77,7 @@ export function useHoldingValuations(rows, { account, admin, member, preview }) 
     const valuation = current?.results?.[row.id] ?? row.valuation;
     return { ...row, valuation, data: { ...row.data, ...quote } };
   });
-  return { valued, current, refreshQuotes: () => setRefresh((value) => value + 1) };
+  return { valued, current, refreshQuotes: () => setRefresh((previous) => ({ scope: scopeKey, count: (previous?.count ?? 0) + 1 })) };
 }
 
 function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload, ownerFor }) {

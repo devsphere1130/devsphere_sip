@@ -89,7 +89,11 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
   const memberDetail = account.members.find((item) => item.id === memberDetailId);
   const open = (kind, row = null) => setModal({ kind, row, member });
   const upload = (kind, owner = kind === 'holding' ? selectedMember : member) => setModal({ kind, member: owner, upload: true });
+  const uploadInvestmentStatement = canUpload('investment') && account.permissions.includes('investment_management')
+    ? (row) => setModal({ kind: 'investment', upload: true, member: row.member, category: row.category }) : undefined;
   const onSaved = () => { setModal(null); setError(''); reload(); };
+  const apiPrefix = readonly ? 'accounts/' + account.id + '/' : '';
+  const canEditTransactions = !readonly && account.permissions.includes('investment_management');
 
   function openMemberPortfolio(id) {
     const destination = memberPortfolioPage(account);
@@ -159,12 +163,17 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
       content = <InvestmentManagement rows={ownInvestments} categories={categories} account={account}
         summary={investmentSummary}
         onEdit={!readonly ? (row) => open('investment', row) : undefined}
-        onUpload={canUpload('investment') ? () => upload('investment') : undefined} onDelete={!readonly ? remove : undefined} />;
+        onUpload={canUpload('investment') ? () => upload('investment') : undefined} onUploadInvestment={uploadInvestmentStatement} onDelete={!readonly ? remove : undefined}
+        prefix={apiPrefix} canEditTransactions={canEditTransactions}
+        goals={recordsOf(workspace.records, 'goal')}
+        onOpenGoal={account.permissions.includes('investment_goals') ? (id) => go('investment-goals?goal=' + id) : undefined} />;
       break;
     case 'investment-goals':
       content = <GoalsPage goals={goals} investments={ownInvestments} account={account} summary={investmentSummary}
         onEdit={!readonly ? (row) => open('goal', row) : undefined}
-        onDelete={!readonly ? remove : undefined} onUnassign={!readonly ? unassign : undefined} />;
+        onDelete={!readonly ? remove : undefined} onUnassign={!readonly ? unassign : undefined}
+        onAssigned={!readonly ? reload : undefined} accountScoped={readonly} onUploadInvestment={uploadInvestmentStatement}
+        canEditTransactions={canEditTransactions} />;
       break;
     case 'reports':
       content = <div className="portal-report">
@@ -181,7 +190,7 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
     <ErrorText message={error} />
     {content}
     {modal && (modal.upload
-      ? <UploadForm kind={modal.kind} account={account} initialMember={modal.member} categories={categories}
+      ? <UploadForm kind={modal.kind} account={account} initialMember={modal.member} initialCategory={modal.category} categories={categories}
         prefix="" onClose={() => setModal(null)} onSaved={onSaved} />
       : <RecordForm kind={modal.kind} row={modal.row} account={account} initialMember={modal.member} categories={categories}
         policyPage={page} investments={investments} prefix="" onClose={() => setModal(null)} onSaved={onSaved} />)}

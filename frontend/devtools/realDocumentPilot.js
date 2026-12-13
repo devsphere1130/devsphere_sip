@@ -219,7 +219,7 @@ async function runPilot() {
         }
         const result = await extractPortalPdf(file, '', entry.kind, entry.category, {
           forceScan: byId('force-scan').checked,
-          onScan: (page, total) => { status.textContent = `OCR ${entry.id}: page ${page} of ${total}`; },
+          onScan: (page, total, position, count) => { status.textContent = `OCR ${entry.id}: ${position} of ${count} (PDF page ${page} of ${total})`; },
         });
         rows.push(scoreDocument(entry, expected, result));
       } catch {

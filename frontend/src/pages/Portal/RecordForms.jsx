@@ -4,7 +4,7 @@ import { SearchAccountPicker } from './AccountPicker.jsx';
 import { AccountTypeBadge, Badge, ErrorText, Field, Modal, PasswordInput, Select, Table } from './components.jsx';
 import { Details, HoldingTable } from './Portfolio.jsx';
 import { agreesWithSelection } from './documentType.js';
-import { POLICY_DETAILS, SCHEMAS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues, isPolicyStatusDetail } from './recordSchemas.js';
+import { POLICY_DETAILS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues, isPolicyStatusDetail } from './recordSchemas.js';
 import { valuationFields } from './valuation.js';
 import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup, toCalendarDate } from './data.js';
 import { InvestmentValue } from './ValuationView.jsx';
@@ -234,50 +234,36 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
   </Modal>;
 }
 
-// Advisory notes from extraction: the suggested document type and any validation findings. Nothing here blocks
-// or changes the import; the user's selection and the reviewed fields decide what is saved.
-function ExtractionNotes({ draft, kind, categoryName }) {
+function ExtractionWarnings({ draft, kind, categoryName }) {
   const { suggestion, validation } = draft;
-  if (!suggestion) return null;
-  const agrees = agreesWithSelection(suggestion, kind, categoryName);
+  const mismatch = suggestion && agreesWithSelection(suggestion, kind, categoryName) === false;
   const findings = [...(validation?.errors ?? []), ...(validation?.warnings ?? [])];
+  if (!mismatch && !findings.length) return null;
   return <div className="portal-extraction-notes">
-    <small>
-      {suggestion.status === 'SUGGESTED' ? `Looks like: ${suggestion.label} (suggestion only).`
-        : suggestion.status === 'NEEDS_REVIEW' ? `Document type unclear: could be ${suggestion.candidates.map((item) => item.label).join(' or ')}.`
-          : 'Document type not recognised.'}
-      {agrees === false && ' This differs from the upload type you chose; check you picked the right document.'}
-    </small>
-    {draft.retainedPdfText && <p>Used the PDF text where available to preserve the printed units and NAV.</p>}
+    {mismatch && <small>Check that the PDF matches the upload type you selected.</small>}
     {findings.length > 0 && <details><summary>{findings.length} check{findings.length === 1 ? '' : 's'} to review</summary>
       <ul>{findings.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
   </div>;
 }
 
-// One extracted policy or investment: status, pages, issues, editable fields, extracted details and evidence.
-function RecordReview({ index, values, fields, kind, categoryName, done, busy, match, approved, onApprove }) {
+function RecordReview({ index, values, fields, kind, categoryName, done, busy, match, approved, onApprove, fieldsOnly = false }) {
   const needsReview = values.status === 'NEEDS_REVIEW';
   const formValues = kind === 'investment' ? investmentValues(categoryName, values) : values;
   const formFields = kind === 'investment' ? investmentFields(categoryName, formValues) : fields;
   const detailFields = reviewDetailFields(kind, values, categoryName);
   return <fieldset className="portal-record-review" disabled={done || busy}>
     <legend>{index + 1}. {values.name || values.number || values.reference || 'Review record'}</legend>
-    <div className="portal-record-status">
-      <Badge tone={done || !needsReview ? 'green' : 'red'}>{done ? 'Imported' : needsReview ? 'Needs review' : 'Ready'}</Badge>
-      {values.schema && <small>{SCHEMAS[values.schema]?.label}</small>}
-      <small>{values.source_pages?.length ? 'Pages ' + values.source_pages.join(', ') : 'Page not available'}</small>
-    </div>
-    {values.issues?.length > 0 && <ul className="portal-record-issues">{values.issues.map((issue, item) => <li key={item}>{issue}</li>)}</ul>}
-    {match && <p className="portal-record-match">Already in the portfolio as {match.data.name}. Importing updates that record; its earlier values are kept in its history.</p>}
+    {!fieldsOnly && <>
+      {done ? <div><Badge tone="green">Imported</Badge></div>
+        : needsReview && <div><Badge tone="red">Needs review</Badge></div>}
+      {needsReview && values.issues?.length > 0 && <ul className="portal-record-issues">{values.issues.map((issue, item) => <li key={item}>{issue}</li>)}</ul>}
+      {match && <p className="portal-record-match">Already in the portfolio as {match.data.name}. Importing updates that record; its earlier values are kept in its history.</p>}
+    </>}
     <DataFields fields={formFields} values={formValues} prefix={index + ':'} optional={!approved} />
-    {detailFields.length > 0 && <div className="portal-record-details"><strong>Category-specific details</strong>
+    {detailFields.length > 0 && <div className="portal-record-details">{!fieldsOnly && <strong>Category-specific details</strong>}
       <DataFields fields={detailFields} values={formValues.details ?? {}} prefix={index + ':detail:'} optional />
     </div>}
-    {values.evidence && <details><summary>Evidence ({Object.keys(values.evidence).length} fields)</summary>
-      <ul className="portal-record-evidence">{Object.entries(values.evidence).map(([field, item]) => <li key={field}>
-        <strong>{field.replace('details.', '')}</strong>: {String(item.value)} · {item.page ? 'page ' + item.page : 'page not available'}
-        {item.text ? ' · “' + item.text + '”' : ''} <small>({item.source})</small></li>)}</ul></details>}
-    {!done && <label className="portal-check"><input type="checkbox" checked={approved} onChange={(event) => onApprove(event.target.checked)} />
+    {!fieldsOnly && !done && <label className="portal-check"><input type="checkbox" checked={approved} onChange={(event) => onApprove(event.target.checked)} />
       {needsReview ? 'I checked this record against the PDF. Import it.' : 'Import this record.'}</label>}
   </fieldset>;
 }
@@ -292,10 +278,10 @@ function SchemeSummary({ schemes, folios }) {
   </details>;
 }
 
-export function UploadForm({ kind, account, initialMember, categories: initialCategories, prefix, onClose, onSaved, accountOptions, onAccountChange }) {
+export function UploadForm({ kind, account, initialMember, initialCategory, categories: initialCategories, prefix, onClose, onSaved, accountOptions, onAccountChange }) {
   const [choosingOwner, setChoosingOwner] = useState(false);
   const [member, setMember] = useState(initialMember || null);
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(initialCategory ? String(initialCategory) : '');
   const [file, setFile] = useState(null);
   const [password, setPassword] = useState('');
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -309,6 +295,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   const categories = master.categories;
   const activeName = categories.find((item) => item.id === Number(category))?.name;
   const holding = kind === 'holding';
+  const quickImport = kind === 'investment' && activeName === 'Mutual Funds';
   const family = account.role === 'family';
   const fields = kind === 'policy' ? [['policy_type', 'Policy Category', POLICY_TYPES, true], ...policyFields] : [];
   const canExtract = Boolean(file && !choosingOwner && (kind !== 'investment' || (category && !master.loading && !master.error))
@@ -325,17 +312,19 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
   const [lastResult, setLastResult] = useState(null);
   const [storedFile, setStoredFile] = useState(null);
   const [notice, setNotice] = useState('');
-  const selectedCount = (draft?.rows ?? []).filter((_, index) => approved[index] && !imported.has(index)).length;
+  const selectedRows = (draft?.rows ?? []).map((initial, index) => ({ initial, index }))
+    .filter(({ index }) => approved[index] && !imported.has(index));
+  const selectedCount = selectedRows.length;
   const finish = () => onSaved({ ...lastResult, member, name: file?.name });
 
   useEffect(() => {
-    if (holding || !draft?.rows.length) return undefined;
+    if (holding || quickImport || !draft?.rows.length) return undefined;
     let active = true;
     portalRequest(prefix + 'workspace/', { params: { module: kind === 'policy' ? 'insurance' : 'investment', member: member || undefined } })
       .then((workspace) => { if (active) setExisting(workspace.records.filter((record) => record.kind === kind)); })
       .catch(() => {});
     return () => { active = false; };
-  }, [draft?.fingerprint, member, holding, kind, prefix]);
+  }, [draft?.fingerprint, member, holding, kind, prefix, quickImport]);
 
   const sameId = (a, b) => Boolean(a) && String(a).replace(/[^0-9A-Za-z]/g, '').toUpperCase() === String(b ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
   function matchFor(row) {
@@ -387,8 +376,15 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     try {
       const { extractPortalPdf } = await import('./pdf.js');
       const result = await extractPortalPdf(file, password, kind, activeName, {
-        forceScan, onScan: (page, total) => setProgress('Scanning page ' + page + ' of ' + total + '…'),
+        forceScan, onScan: (page, total, position, count, phase) => {
+          const label = phase === 'locate' ? 'Finding holdings pages' : 'OCR page';
+          setProgress(label + " " + position + " of " + count + " (PDF page " + page + " of " + total + ")");
+        },
       });
+      if (quickImport && result.rows.some((row) => row.status === 'OK')) {
+        const workspace = await portalRequest(prefix + 'workspace/', { params: { module: 'investment', member: member || undefined } });
+        setExisting(workspace.records.filter((record) => record.kind === 'investment'));
+      }
       setDraft(result);
       setReviewConfirmed(false);
       setApproved(Object.fromEntries(result.rows.map((row, index) => [index, !holding && row.status === 'OK'])));
@@ -432,8 +428,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
       statement_nav: row.statement_nav === '' || row.statement_nav == null ? null : Number(row.statement_nav),
       ...(rowStatus === 'NEEDS_REVIEW' ? { review_status: 'confirmed' } : {}),
     }))
-      : draft.rows.map((initial, index) => ({ initial, index })).filter(({ index }) => approved[index] && !imported.has(index))
-        .map(({ initial, index }) => {
+      : selectedRows.map(({ initial, index }) => {
           const { status: rowStatus, issues, evidence, schema, candidate_index: candidateIndex, ...values } = initial;
           const detailFields = reviewDetailFields(kind, initial, activeName);
           const formValues = kind === 'investment' ? investmentValues(activeName, values) : values;
@@ -476,7 +471,7 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
         extraction: draft.extraction, attempt: draft.attemptId ?? null, stored_file: stored?.id ?? null,
       } });
       setStoredFile(stored);
-      if (holding) {
+      if (holding || quickImport) {
         onSaved({ ...result, member, name: file.name });
         return;
       }
@@ -536,7 +531,18 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
     }));
   }
 
-  return <Modal title={'Upload ' + kindNames[kind] + ' PDF'} onClose={busy ? undefined : imported.size ? finish : onClose} wide={draft?.rows.length > 0}>
+  const canScanMore = Boolean(draft?.canRescan && !scanRequested && (
+    !draft.rows.length || draft.deferredOcrPageCount || draft.unreadPageCount || draft.skippedOcrPageCount
+    || draft.validation?.errors.length || draft.rows.some((row) => row.status === 'NEEDS_REVIEW')
+  ));
+  const updateCount = quickImport ? selectedRows.filter(({ initial }) => matchFor(initial)).length : 0;
+  const skippedCount = quickImport ? (draft?.rows.length ?? 0) - selectedCount : 0;
+  const confirmLabel = holding ? (draft?.rows.length ?? 0) + ' Record(s)'
+    : quickImport ? selectedCount + (selectedCount === 1 ? ' Investment' : ' Investments')
+      : selectedCount + ' Selected';
+
+  return <Modal title={'Upload ' + kindNames[kind] + ' PDF'} onClose={busy ? undefined : imported.size ? finish : onClose}
+    wide={!quickImport && draft?.rows.length > 0}>
     <form className="portal-form" onSubmit={(event) => extract(event, scanRequested)}>
       {accountOptions && <SearchAccountPicker label="Select client account" accounts={accountOptions}
         selected={choosingOwner ? '' : String(account.id)} setSelected={changeOwner} disabled={extractionLocked} />}
@@ -571,26 +577,34 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
           onChange={(event) => setPassword(event.target.value)} disabled={busy} />
       </Field> : <div><button type="button" onClick={() => setPasswordOpen(true)} disabled={busy}>Add PDF password</button></div>}
       {passwordOpen && <small>The password opens the PDF in your browser.</small>}
-      <div className="portal-actions">
+      {(!draft?.canRescan || canScanMore) && <div className="portal-actions">
         {!draft?.canRescan && <button className="portal-primary" disabled={!canExtract || extractionLocked}>
-          {busy && !draft ? scanRequested ? 'Scanning PDF…' : 'Extracting PDF…'
+          {busy && !draft ? (progress || scanRequested) ? 'Scanning PDF…' : 'Extracting PDF…'
             : passwordOpen && !draft ? scanRequested ? 'Unlock & Scan PDF' : 'Open & Extract PDF' : 'Extract PDF'}
         </button>}
-        {(!draft || draft.canRescan) && !(passwordOpen && scanRequested) &&
-          <button type="button" disabled={!canExtract || extractionLocked} onClick={(event) => extract(event, true)}>
-            {draft ? 'Rescan PDF' : 'Scan PDF'}
-          </button>}
-      </div>
+        {canScanMore && <button type="button" disabled={!canExtract || extractionLocked} onClick={(event) => extract(event, true)}>
+          Scan more pages with OCR
+        </button>}
+      </div>}
       {progress && <p role="status">{progress}</p>}
-      {draft && !choosingOwner && <details><summary>PDF preview · {draft.pages} pages ({draft.limit} processed)</summary>
-        <img className="portal-pdf-preview" src={draft.preview} alt="First page of the selected PDF" /></details>}
+      {draft?.scannedPages > 0 && <p role="status">{draft.ocrPagesUsed
+        ? "OCR used on " + draft.ocrPagesUsed + (draft.ocrPagesUsed === 1 ? " page." : " pages.")
+        : "OCR did not recover additional data."}</p>}
+      {draft?.deferredOcrPageCount > 0 && <p role="status">
+        The quick scan checked likely holdings pages. If any holdings are missing, choose Scan more pages with OCR.
+      </p>}
+      {draft?.unreadPageCount > 0 && <p role="status">{draft.unreadPageCount}
+        {draft.unreadPageCount === 1 ? " PDF page could" : " PDF pages could"} not be read. Results may be incomplete.</p>}
+      {draft?.skippedOcrPageCount > 0 && <p role="status">OCR reached its scan limit.
+        {" "}{draft.skippedOcrPageCount} {draft.skippedOcrPageCount === 1 ? "page was" : "pages were"} not scanned.</p>}
       <ErrorText message={error || master.error} />
     </form>
     {!choosingOwner && draft?.rows.length > 0 && <form className="portal-form" onSubmit={confirm}>
-      <Badge tone="gold">Document-extracted · Unverified</Badge>
-      <ExtractionNotes draft={draft} kind={kind} categoryName={activeName} />
-        <div className="portal-actions"><button type="button" disabled={!file || extractionLocked}
-          onClick={() => extract({ preventDefault() {} }, scanRequested)}>Retry extraction from this PDF</button></div>
+      {!quickImport && <>
+        <ExtractionWarnings draft={draft} kind={kind} categoryName={activeName} />
+        {!canScanMore && <div className="portal-actions"><button type="button" disabled={!file || extractionLocked}
+          onClick={(event) => extract(event, scanRequested)}>Retry extraction from this PDF</button></div>}
+      </>}
       {holding ? <>
         <h3>Review extracted holdings</h3>
         {draft.scannedPages > 0 && <p>Check the scanned scheme names, ISINs, units, and NAV against the PDF. You can correct the fields in the table.</p>}
@@ -601,9 +615,12 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
         {flagged > 0 && <label className="portal-check"><input type="checkbox" checked={reviewConfirmed} disabled={busy}
           onChange={(event) => setReviewConfirmed(event.target.checked)} />
           I checked the {flagged} row{flagged === 1 ? '' : 's'} marked Needs review against the statement.</label>}
+      </> : quickImport ? <>
+        {updateCount > 0 && <p>{updateCount} extracted {updateCount === 1 ? 'record matches an existing investment' : 'records match existing investments'}.</p>}
+        {skippedCount > 0 && <p>{skippedCount} {skippedCount === 1 ? 'record needs' : 'records need'} correction and will be skipped.</p>}
+        {selectedRows.map(({ initial, index }) => <RecordReview key={index} index={index} values={initial}
+          kind={kind} categoryName={activeName} fields={fields} busy={busy} approved fieldsOnly />)}
       </> : <>
-        <h3>Review {draft.rows.length} extracted record{draft.rows.length === 1 ? '' : 's'}</h3>
-        <p>Each record is imported only when you tick it. Records marked Needs review stay out until you have checked them against the PDF.</p>
         {draft.rows.map((values, index) => <RecordReview key={index} index={index} values={values} fields={fields}
           kind={kind} categoryName={activeName}
           done={imported.has(index)} busy={busy} match={matchFor(values)} approved={Boolean(approved[index])}
@@ -613,8 +630,8 @@ export function UploadForm({ kind, account, initialMember, categories: initialCa
       {storageOn && <label className="portal-check"><input type="checkbox" checked={keepCopy} disabled={busy}
         onChange={(event) => setKeepCopy(event.target.checked)} />
         Keep an encrypted copy of the original PDF (private to this account; it can be deleted later).</label>}
-      <div className="portal-actions"><button className="portal-primary" disabled={busy}>
-        {busy ? 'Importing…' : holding ? 'Confirm & Import ' + draft.rows.length + ' Record(s)' : 'Confirm & Import ' + selectedCount + ' Selected'}</button>
+      <div className="portal-actions"><button className="portal-primary" disabled={busy || (quickImport && !selectedCount)}>
+        {busy ? 'Importing…' : 'Confirm & Import ' + confirmLabel}</button>
       <button type="button" onClick={imported.size ? finish : onClose} disabled={busy}>{imported.size ? 'Close' : 'Cancel Import'}</button></div>
     </form>}
   </Modal>;

@@ -10,9 +10,9 @@ import { ADMIN_PATH } from '../Portal/data.js';
 import './LoginPage.css';
 
 const FEATURES = [
-  { icon: FileText, title: 'Statement builder', text: 'Assets, liabilities and cash flow in one view' },
-  { icon: TrendingUp, title: 'Goal calculators', text: 'Model retirement, education and protection needs' },
-  { icon: Users, title: 'Family planner', text: 'Plan for the whole household, not one account' },
+  { icon: FileText, title: 'Mutual fund holdings', text: 'View holdings and compare statement NAV with the latest NAV' },
+  { icon: TrendingUp, title: 'Investment goals', text: 'Track investments against your financial goals' },
+  { icon: Users, title: 'Family portfolios', text: 'Review holdings and policies for each family member' },
 ];
 
 export default function LoginPage() {
@@ -59,8 +59,8 @@ export default function LoginPage() {
         <img src={logo} alt="Money Navigating Solutions" className="login__logo" />
 
         <div className="login__hero">
-          <h1>Financial Statement Builder &amp; Family Planner</h1>
-          <p>One secure workspace to build client statements, model goals and deliver polished reports.</p>
+          <h1>Investment &amp; Insurance Portal</h1>
+          <p>One secure workspace for mutual fund holdings, investments, insurance policies, and financial goals.</p>
 
           <ul className="login__features">
             {FEATURES.map(({ icon: Icon, title, text }) => (

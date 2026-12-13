@@ -20,9 +20,15 @@ from rest_framework.views import APIView
 
 from .authentication import PortalAuthentication
 from .documents import DocumentRejected, inspect_pdf
-from .financial_valuation import money, trusted_quotes, value_record
-from .models import AuditEvent, Category, Document, ExtractionAttempt, MODULES, PortalAccount, PortalMember, Record, StoredFile
+from .amfi import ProviderError, fetch_amfi_latest, matched_schemes
+from .financial_valuation import money, mutual_fund_isin, trusted_quotes, value_record
+from .investment_history import monthly_goal_history, statement_values, store_statement
+from .models import (
+    AuditEvent, Category, Document, ExtractionAttempt, InvestmentGoalAssignment, InvestmentTransaction, MODULES,
+    PortalAccount, PortalMember, Record, StoredFile,
+)
 from .serializers import AccountSerializer, CategorySerializer, MemberSerializer, validate_record_data
+from .transactions import TransactionPayload, is_mutual_fund, ledger_response, require_units, store_cas_transactions
 from .storage import StorageUnavailable, get_storage, retention_days, storage_available
 
 
@@ -72,7 +78,7 @@ class PortalView(APIView):
         return None
 
 
-def record_data(row, assignments, today=None, quotes=()):
+def record_data(row, assignments, today=None, quotes=(), amfi_quote=None):
     result = {
         'id': row.id, 'kind': row.kind, 'account': row.account_id, 'member': row.member_id,
         'category': row.category_id, 'category_name': row.category.name if row.category else '',
@@ -81,7 +87,7 @@ def record_data(row, assignments, today=None, quotes=()):
         'updated_at': row.updated_at, 'data': row.data,
     }
     if today and row.kind in ('holding', 'policy', 'investment'):
-        result['valuation'] = value_record(row, today, quotes=quotes)
+        result['valuation'] = value_record(row, today, quotes=quotes, amfi_quote=amfi_quote)
     return result
 
 
@@ -97,7 +103,14 @@ def workspace_data(accounts, kinds, member=None):
         if row.assigned_goal_id:
             assignments.setdefault(row.assigned_goal_id, []).append(row.id)
     today, quotes = timezone.localdate(), trusted_quotes()
-    records = [record_data(row, assignments, today, quotes) for row in rows]
+    fund_isins = {row.pk: isin for row in rows if (isin := mutual_fund_isin(row))}
+    schemes = {}
+    if fund_isins:
+        try:
+            schemes = matched_schemes(fetch_amfi_latest())
+        except (ProviderError, ValueError, TypeError, KeyError):
+            pass  # Retain statement values when AMFI is unavailable.
+    records = [record_data(row, assignments, today, quotes, schemes.get(fund_isins.get(row.pk))) for row in rows]
     investments = [row for row in records if row['kind'] == 'investment']
 
     def summarize(items):
@@ -263,8 +276,16 @@ def assign_investments(account, goal, ids):
         raise ValidationError({'investments': 'Every investment must belong to this goal’s account and member.'})
     if any(row.assigned_goal_id not in (None, goal.id) for row in selected):
         raise ValidationError({'investments': 'An investment is already assigned to a different goal.'})
-    Record.objects.filter(assigned_goal=goal).exclude(pk__in=ids).update(assigned_goal=None)
-    Record.objects.filter(pk__in=ids).update(assigned_goal=goal)
+    today = timezone.localdate()
+    removed = Record.objects.filter(assigned_goal=goal).exclude(pk__in=ids)
+    InvestmentGoalAssignment.objects.filter(goal=goal, investment__in=removed, ends_on__isnull=True).update(ends_on=today)
+    removed.update(assigned_goal=None)
+    new_links = [
+        InvestmentGoalAssignment(investment=row, goal=goal, starts_on=today)
+        for row in selected if row.assigned_goal_id is None
+    ]
+    InvestmentGoalAssignment.objects.bulk_create(new_links)
+    Record.objects.filter(pk__in=[link.investment_id for link in new_links]).update(assigned_goal=goal)
 
 
 class RecordView(PortalView):
@@ -299,6 +320,8 @@ class RecordView(PortalView):
             raise ValidationError({'member': 'An existing record keeps its assigned owner.'})
         category = selected_category(kind, payload.get('category'), getattr(row, 'category_id', None), lock=True)
         data = validate_record_data(kind, payload['data'])
+        if row is not None and kind == 'investment':
+            store_statement(row, row.data)
         if row is not None and row.data.get('history'):
             data['history'] = row.data['history']  # statement history is kept through manual edits
         if row is None:
@@ -308,7 +331,11 @@ class RecordView(PortalView):
         row.save()
         ids = payload.get('investments', [])
         if kind == 'goal':
+            if record_id and 'investments' not in payload:
+                ids = list(Record.objects.filter(assigned_goal=row).values_list('pk', flat=True))
             assign_investments(account, row, ids)
+        if kind == 'investment':
+            store_statement(row, data)
         return Response(record_data(row, {row.id: ids}), status.HTTP_200_OK if record_id else status.HTTP_201_CREATED)
 
     @transaction.atomic
@@ -318,6 +345,35 @@ class RecordView(PortalView):
             raise PermissionDenied('This record type cannot be deleted.')
         row = get_object_or_404(Record, pk=record_id, account=account, kind=kind)
         row.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class GoalInvestmentsPayload(serializers.Serializer):
+    investments = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False, max_length=200)
+
+
+class GoalInvestmentsView(PortalView):
+    def goal(self, account_id, record_id, lock=False):
+        account = self.account(account_id, lock=lock)
+        if not self.is_admin():
+            self.require_module(account, 'investment')
+            self.require_module(account, 'investment_goals')
+        return account, get_object_or_404(Record, pk=record_id, account=account, kind='goal')
+
+    def get(self, request, record_id, account_id=None):
+        _, goal = self.goal(account_id, record_id)
+        return Response(monthly_goal_history(goal, timezone.localdate()))
+
+    @transaction.atomic
+    def post(self, request, record_id, account_id=None):
+        account, goal = self.goal(account_id, record_id, lock=True)
+        serializer = GoalInvestmentsPayload(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ids = serializer.validated_data['investments']
+        if len(ids) != len(set(ids)):
+            raise ValidationError({'investments': 'Select each investment only once.'})
+        current = Record.objects.filter(assigned_goal=goal).values_list('pk', flat=True)
+        assign_investments(account, goal, list(dict.fromkeys([*current, *ids])))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -334,7 +390,69 @@ class GoalAssignmentView(PortalView):
         ).update(assigned_goal=None)
         if not updated:
             raise ValidationError('This investment is no longer assigned to the goal.')
+        InvestmentGoalAssignment.objects.filter(
+            goal=goal, investment_id=investment_id, ends_on__isnull=True,
+        ).update(ends_on=timezone.localdate())
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InvestmentTransactionsView(PortalView):
+    """A mutual fund investment's transactions. Reading needs the Investment module; changes need Investment Management."""
+
+    def investment(self, account_id, record_id, write=False):
+        account = self.account(account_id, lock=write)
+        if not self.is_admin():
+            self.require_module(account, 'investment')
+            if write:
+                self.require_module(account, 'investment_management')
+        records = Record.objects.select_for_update(of=('self',)) if write else Record.objects.all()
+        record = get_object_or_404(records.select_related('category'), pk=record_id, account=account, kind='investment')
+        if not is_mutual_fund(record):
+            raise ValidationError('Transactions are kept for mutual fund investments only.')
+        return record
+
+    def get(self, request, record_id, account_id=None):
+        record = self.investment(account_id, record_id)
+        return Response(ledger_response(record, list(record.transactions.all())))
+
+    @transaction.atomic
+    def post(self, request, record_id, account_id=None):
+        record = self.investment(account_id, record_id, write=True)
+        payload = TransactionPayload(data=request.data)
+        payload.is_valid(raise_exception=True)
+        row = InvestmentTransaction(investment=record, source=InvestmentTransaction.Source.MANUAL, **payload.validated_data)
+        rows = list(record.transactions.all())
+        require_units(record, [*rows, row])
+        row.save()
+        return Response(ledger_response(record, [*rows, row]), status.HTTP_201_CREATED)
+
+    def manual(self, record, transaction_id, action):
+        row = get_object_or_404(InvestmentTransaction, pk=transaction_id, investment=record)
+        if row.source != InvestmentTransaction.Source.MANUAL:
+            raise ValidationError(f'Transactions read from a CAS cannot be {action}. Upload a corrected statement instead.')
+        return row
+
+    @transaction.atomic
+    def put(self, request, record_id, transaction_id, account_id=None):
+        record = self.investment(account_id, record_id, write=True)
+        row = self.manual(record, transaction_id, 'edited')
+        payload = TransactionPayload(data=request.data)
+        payload.is_valid(raise_exception=True)
+        for name, value in payload.validated_data.items():
+            setattr(row, name, value)
+        rows = [row if item.pk == row.pk else item for item in record.transactions.all()]
+        require_units(record, rows)
+        row.save()
+        return Response(ledger_response(record, sorted(rows, key=lambda item: (item.date, item.id))))
+
+    @transaction.atomic
+    def delete(self, request, record_id, transaction_id, account_id=None):
+        record = self.investment(account_id, record_id, write=True)
+        row = self.manual(record, transaction_id, 'deleted')
+        rows = [item for item in record.transactions.all() if item.pk != row.pk]
+        require_units(record, rows)
+        row.delete()
+        return Response(ledger_response(record, rows))
 
 
 DOCUMENT_TYPES = ('MF_CAS', 'LIFE', 'HEALTH', 'GENERAL', 'ULIP', 'PPF', 'KVP', 'FD', 'NSC', 'BONDS', 'PENSION', 'UNKNOWN')
@@ -520,7 +638,7 @@ def review_corrections(attempt, data, indexes=None):
             raise ValidationError(f'Record {index + 1} needs review. Check it against the statement and confirm it before importing.')
         extracted = candidate['values'] if isinstance(candidate.get('values'), dict) else candidate
         for field, value in approved.items():
-            if field in ('review_status', 'details', 'source_pages'):
+            if field in ('review_status', 'details', 'source_pages', 'transactions'):
                 continue
             if field in extracted and _differs(extracted[field], value):
                 corrections.append({'row': index, 'field': field, 'extracted': extracted[field], 'approved': value})
@@ -581,6 +699,9 @@ class ImportView(PortalView):
         member = self.member(account, payload.get('member'), required=True)
         category = selected_category(kind, payload.get('category'), lock=True)
         data = [validate_record_data(kind, item) for item in payload['rows']]
+        # CAS transaction lines travel with each mutual fund row; they are kept in their own table, not in the record.
+        cas_lines = {id(item): row.get('transactions') for row, item in zip(payload['rows'], data)
+                     if kind == 'investment' and isinstance(row.get('transactions'), list)}
         fingerprint = hashlib.sha256(f'{getattr(member, "pk", "")}:{payload["fingerprint"]}'.encode()).hexdigest()
         attempt = linked_attempt(account, member, kind, category, payload.get('attempt'))
         indexes = candidate_indexes(attempt, payload['rows'])
@@ -626,12 +747,22 @@ class ImportView(PortalView):
         else:
             document.count += len(data)
             document.save(update_fields=['count'])
-        Record.objects.bulk_create([
+        created = Record.objects.bulk_create([
             Record(account=account, member=member, category=category, kind=kind, document=document, data=item)
             for item in creates
         ])
+        if kind == 'investment':
+            for record in created:
+                store_statement(record, record.data)
         for record, item in updates:
             previous = {key: value for key, value in record.data.items() if key != 'history'}
+            if kind == 'investment':
+                store_statement(record, previous)
+                store_statement(record, item)
+                old_date = statement_values(previous)[0]
+                new_date = statement_values(item)[0]
+                if old_date and new_date and new_date < old_date:
+                    continue  # Historical statements add observations without replacing the current balance.
             if previous == item:
                 continue  # the same statement again: nothing changed, so no history entry
             # The earlier statement's values stay with the record as history; nothing is silently overwritten.
@@ -639,6 +770,12 @@ class ImportView(PortalView):
             record.data = {**item, 'history': (record.data.get('history') or [])[-19:] + [entry]}
             record.document = document
             record.save(update_fields=['data', 'document', 'updated_at'])
+        saved_lines = skipped_lines = 0
+        if kind == 'investment' and cas_lines:
+            for record, item in [*zip(created, creates), *updates]:
+                saved, skipped = store_cas_transactions(record, cas_lines.get(id(item)), document)
+                saved_lines += saved
+                skipped_lines += skipped
         if attempt:
             candidates = attempt.candidate.get('normalized') or []
             review = attempt.candidate.setdefault('review', {})
@@ -651,9 +788,10 @@ class ImportView(PortalView):
             attempt.stored_file = attempt.stored_file or stored
             attempt.save(update_fields=['status', 'document', 'corrections', 'stored_file', 'candidate', 'updated_at'])
         audit(request, account, 'approve', document=document, attempt=attempt, stored_file=stored,
-              detail={'created': len(creates), 'updated': len(updates), 'corrections': len(corrections)})
-        return Response({'id': document.id, 'count': document.count, 'created': len(creates), 'updated': len(updates)},
-                        status.HTTP_201_CREATED)
+              detail={'created': len(creates), 'updated': len(updates), 'corrections': len(corrections),
+                      'transactions': saved_lines})
+        return Response({'id': document.id, 'count': document.count, 'created': len(creates), 'updated': len(updates),
+                         'transactions': saved_lines, 'transactions_skipped': skipped_lines}, status.HTTP_201_CREATED)
 
 
 def plan_record_changes(kind, category, existing, rows, data):

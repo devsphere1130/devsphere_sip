@@ -26,7 +26,7 @@ function errorText(data) {
   }
   if (Array.isArray(data)) return data.map(errorText).join(' ');
   return Object.entries(data).map(([field, value]) => (
-    field === 'detail' ? errorText(value) : field.replaceAll('_', ' ') + ' · ' + errorText(value)
+    ['detail', 'non_field_errors'].includes(field) ? errorText(value) : field.replaceAll('_', ' ') + ' · ' + errorText(value)
   )).join(' ');
 }
 

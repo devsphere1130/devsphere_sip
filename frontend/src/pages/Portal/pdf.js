@@ -3,17 +3,18 @@ import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDF_LIMIT } from './data.js';
 import { RECORDS_VERSION, extractRecords } from './statementRecords.js';
 import { CAS_SCHEMA_VERSION, aggregateHoldings, parseCas } from './casText.js';
+import { casOcrPages, casScoutPages, preferOcrCas, targetedCasPages } from './casOcr.js';
 import { validateHoldings } from './casValidation.js';
 import { classifyDocument } from './documentType.js';
 import { buildExtractionMeta } from './extractionMeta.js';
-import { assessExtractionQuality, scanPageSafely } from './extractionQuality.js';
+import { assessExtractionQuality, OCR_REVIEW_THRESHOLD, scanPageSafely } from './extractionQuality.js';
 import { hasReadableText, textLines } from './textLayout.js';
 
 // PDF text acquisition: opens the PDF with pdf.js, reads each page's text (or OCR for image-only pages) and hands
 // the text to the pure parsers (casText.js, statementText.js). React state stays in RecordForms.jsx.
 GlobalWorkerOptions.workerSrc = worker;
 
-// A review row: the record's values plus what the review screen needs (status, issues, evidence, pages).
+// A review row includes the record's values and extraction metadata.
 function recordRow(record) {
   return {
     ...record.values, status: record.status, issues: record.issues.map((issue) => issue.message),
@@ -39,6 +40,7 @@ function casInvestment(row) {
       Units: String(row.units), ISIN: row.isin, 'Statement NAV': String(row.statement_nav ?? ''),
       'Statement date': row.statement_date ?? '',
     },
+    transactions: (row.transactions ?? []).map(({ page, ...item }) => item),
     status: row.status,
     issues: row.issues,
     evidence,
@@ -64,73 +66,133 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const fingerprint = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
   const task = getDocument({ data: new Uint8Array(bytes), password, isEvalSupported: false });
-  let scanner;
+  const scanners = [];
   let scannedPages = 0;
-  let skippedOcrPages = 0;
-  const ocrPages = [];
+  const skippedOcrPages = new Set();
   try {
     const pdf = await task.promise;
     const isCas = kind === 'holding' || (kind === 'investment' && category === 'Mutual Funds');
     // Reading a page's own text is quick, so every page is read (CAS closing balances often sit near the end).
     // Only the slow OCR scan is capped (ocrLimit below).
     const limit = Math.min(pdf.numPages, 500);
-    const lines = [];
-    const summaryPages = [];
-    const readableTextPages = new Set();
+    const embeddedPages = [];
+    const scans = new Map();
     const factsheet = /(?:^|[^a-z])fact[\s_-]*sheet(?![a-z])/i;
     let looksLikeFactsheet = kind === 'holding' && factsheet.test(file.name);
-    let preview;
+    const targeted = isCas && !forceScan && limit > 20;
+    const ocrLimit = targeted ? 12 : isCas ? 60 : 10;
     for (let index = 1; index <= limit; index++) {
       const page = await pdf.getPage(index);
-      const embeddedText = textLines((await page.getTextContent()).items, isCas ? Infinity : 12);
-      const hasEmbeddedText = hasReadableText(embeddedText);
-      if (hasEmbeddedText) readableTextPages.add(index);
-      let text = embeddedText;
+      const text = textLines((await page.getTextContent()).items, isCas ? Infinity : 12);
+      embeddedPages.push(text);
       if (kind === 'holding' && index === 1) looksLikeFactsheet ||= factsheet.test(text);
-      if (index === 1) preview = (await renderPage(page, 0.65)).toDataURL();
-      const ocrLimit = kind === 'holding' ? 60 : 10;
-      const needsScan = !looksLikeFactsheet && (forceScan || !hasEmbeddedText);
-      const canScan = needsScan && scannedPages < ocrLimit;
-      if (needsScan && !canScan) skippedOcrPages += 1;
-      if (canScan) {
-        onScan?.(index, limit);
-        scannedPages += 1;
+    }
+
+    async function readPage(index, workerIndex, scouting) {
+      return scanPageSafely(async () => {
+        if (!scanners[workerIndex]) {
+          const { createCasScanner } = await import('./ocr.js');
+          scanners[workerIndex] = await createCasScanner();
+        }
+        const page = await pdf.getPage(index);
+        const size = page.getViewport({ scale: 1 });
+        const pixelBudget = scouting ? 650_000 : 4_000_000;
+        const canvas = await renderPage(page, Math.min(2.7, Math.sqrt(pixelBudget / (size.width * size.height))));
         try {
-          if (!scanner) {
-            const { createCasScanner } = await import('./ocr.js');
-            scanner = await createCasScanner();
-          }
-          const size = page.getViewport({ scale: 1 });
-          const canvas = await renderPage(page, Math.min(2.7, Math.sqrt(4_000_000 / (size.width * size.height))));
-          try {
-            const scanned = await scanPageSafely(() => scanner.read(canvas));
-            if (!scanned.failed) text = scanned.text;
-            ocrPages.push({ page: index, confidence: scanned.confidence, failed: scanned.failed });
-            if (kind === 'holding' && index === 1) looksLikeFactsheet ||= factsheet.test(text);
-          } finally {
-            canvas.width = canvas.height = 0;
-          }
-        } catch {
-          // Keep text already read from other pages and record this page for review.
-          ocrPages.push({ page: index, confidence: null, failed: true });
+          return await scanners[workerIndex].read(canvas);
+        } finally {
+          canvas.width = canvas.height = 0;
+        }
+      });
+    }
+
+    const scoutText = new Map();
+    async function scanPage(index, workerIndex, position, total, scouting) {
+      onScan?.(index, pdf.numPages, position + 1, total, scouting ? 'locate' : 'ocr');
+      if (!scouting) scannedPages += 1;
+      const scanned = await readPage(index, workerIndex, scouting);
+      if (scouting) scoutText.set(index, scanned.text);
+      else scans.set(index, scanned);
+      if (kind === 'holding' && index === 1) looksLikeFactsheet ||= factsheet.test(scanned.text);
+    }
+
+    async function scanPages(indices, scouting = false) {
+      if (looksLikeFactsheet) return;
+      const pending = [...new Set(indices)].filter((index) => !scans.has(index));
+      const available = scouting ? pending.length : Math.min(ocrLimit - scannedPages, pending.length);
+      if (!targeted) pending.slice(available).forEach((index) => skippedOcrPages.add(index));
+      const queued = pending.slice(0, available);
+      let next = 0;
+      if (kind === 'holding' && queued[0] === 1) {
+        await scanPage(1, 0, next++, available, scouting);
+        if (looksLikeFactsheet) return;
+      }
+
+      async function scanRemaining(workerIndex) {
+        while (next < queued.length) {
+          const position = next++;
+          await scanPage(queued[position], workerIndex, position, available, scouting);
         }
       }
-      lines.push(text);
-      summaryPages.push(hasEmbeddedText ? embeddedText : text);
+
+      // Limit the number of simultaneous full-resolution canvases and OCR workers.
+      const { hardwareConcurrency = 1, deviceMemory } = globalThis.navigator ?? {};
+      const parallel = queued.length - next >= 4 && hardwareConcurrency >= 4
+        && (deviceMemory == null || deviceMemory >= 4);
+      if (parallel) {
+        await Promise.all([scanRemaining(0), scanRemaining(1)]);
+      } else {
+        await scanRemaining(0);
+      }
     }
-    // CAS tables rely on exact units, NAVs and identifiers. Keep the PDF's own
-    // text when it yields holdings, using OCR on image-only pages and as a fallback.
-    const textCas = isCas ? parseCas(summaryPages) : null;
-    const useTextCas = Boolean(textCas && (!forceScan || textCas.holdings.length || !readableTextPages.size));
-    const cas = useTextCas ? textCas : isCas ? parseCas(lines, { summaryPages }) : null;
-    const source = (useTextCas ? summaryPages : lines).join('\n');
-    // Policies and non-fund investments: one row per policy, certificate or account found in the PDF.
-    const multi = cas ? null : extractRecords(lines, { kind, categoryName: category });
-    // Advisory only: the user's chosen kind and category still decide what is imported.
+
+    const pageNumbers = embeddedPages.map((_, index) => index + 1);
+    const imagePages = new Set(pageNumbers.filter((page) => !hasReadableText(embeddedPages[page - 1])));
+    let deferredOcrPageCount = 0;
+    if (targeted) {
+      const repairPages = casOcrPages(parseCas(embeddedPages), pageNumbers);
+      if (imagePages.size > ocrLimit) await scanPages(casScoutPages(imagePages), true);
+      const ranked = targetedCasPages(embeddedPages, imagePages, scoutText, repairPages);
+      const candidates = [...new Set([...ranked, ...imagePages])];
+      await scanPages(candidates);
+      if (!looksLikeFactsheet) deferredOcrPageCount = candidates.filter((page) => !scans.has(page)).length;
+    } else {
+      const broadQueue = isCas && pageNumbers.length > ocrLimit
+        ? [...casScoutPages(pageNumbers), ...pageNumbers] : pageNumbers;
+      await scanPages(forceScan ? broadQueue : imagePages);
+    }
+
+    const pagesWithOcr = (useScan) => embeddedPages.map((text, index) => {
+      const page = index + 1;
+      const scanned = scans.get(page);
+      return scanned && !scanned.failed && useScan(page, scanned) ? scanned.text : text;
+    });
+    const originalPages = pagesWithOcr((page) => imagePages.has(page));
+    let parsedPages = isCas ? originalPages : pagesWithOcr(() => true);
+    let cas = isCas ? parseCas(originalPages) : null;
+    if (cas && !looksLikeFactsheet) {
+      if (!targeted && !forceScan && scannedPages < ocrLimit) await scanPages(casOcrPages(cas, pageNumbers));
+      const scannedText = pagesWithOcr((page, scan) => imagePages.has(page)
+        || (scan.confidence != null && scan.confidence >= OCR_REVIEW_THRESHOLD));
+      if (scannedText.some((text, index) => text !== originalPages[index])) {
+        const scannedCas = parseCas(scannedText);
+        if (preferOcrCas(cas, scannedCas)) {
+          parsedPages = scannedText;
+          cas = scannedCas;
+        }
+      }
+    }
+    const ocrPagesUsed = parsedPages.filter((text, index) => text !== embeddedPages[index]).length;
+    const source = parsedPages.join('\n');
+    const multi = cas ? null : extractRecords(parsedPages, { kind, categoryName: category });
     const suggestion = classifyDocument(source);
+    const ocrPages = [...scans.keys()].sort((a, b) => a - b).map((page) => {
+      const { confidence, failed } = scans.get(page);
+      return { page, confidence, failed };
+    });
     const quality = assessExtractionQuality({
       records: multi?.records ?? [], diagnostics: multi?.diagnostics ?? {},
-      ocrPages: useTextCas ? ocrPages.filter(({ page }) => !readableTextPages.has(page)) : ocrPages,
+      ocrPages: isCas ? ocrPages.filter(({ page }) => imagePages.has(page) || parsedPages[page - 1] !== embeddedPages[page - 1]) : ocrPages,
       suggestion, kind, categoryName: category,
     });
     const reviewPages = new Set([...quality.lowOcrPages, ...quality.failedOcrPages]);
@@ -169,12 +231,15 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
       }
     }
     const warnings = limit < pdf.numPages ? [`Only the first ${limit} of ${pdf.numPages} pages were read.`] : [];
-    if (skippedOcrPages) warnings.push(`${skippedOcrPages} page(s) were not scanned (OCR limit reached).`);
+    if (skippedOcrPages.size) warnings.push(`${skippedOcrPages.size} page(s) were not scanned (OCR limit reached).`);
+    if (deferredOcrPageCount) warnings.push(`${deferredOcrPageCount} candidate page(s) were left out of the targeted OCR pass.`);
     warnings.push(...quality.issues.map((issue) => issue.message));
     return {
-      rows, pages: pdf.numPages, limit, preview, fingerprint, emptyReason, scannedPages,
+      rows, pages: pdf.numPages, limit, fingerprint, emptyReason, scannedPages, ocrPagesUsed,
       canRescan: !looksLikeFactsheet,
-      retainedPdfText: useTextCas && ocrPages.some(({ page }) => readableTextPages.has(page)),
+      deferredOcrPageCount,
+      skippedOcrPageCount: skippedOcrPages.size,
+      unreadPageCount: [...imagePages].filter((page) => !scans.get(page)?.text).length,
       suggestion, validation,
       // Raw candidates and statement details for the extraction record; approved rows are sent separately.
       candidate: kind === 'holding' ? {
@@ -193,7 +258,7 @@ export async function extractPortalPdf(file, password, kind, category, { forceSc
     throw new Error('Unable to read the PDF. Check that it opens and try again.');
   } finally {
     try {
-      await scanner?.close();
+      await Promise.allSettled(scanners.map((scanner) => scanner.close()));
     } finally {
       await task.destroy();
     }

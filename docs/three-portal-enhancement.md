@@ -1,5 +1,7 @@
 # MNS Fund Analyser three-portal enhancement
 
+> Historical specification. Client Reports, Calculators, and Fund Analyzer were subsequently removed. The Individual and Family portals still offer portfolio reports.
+
 This specification uses `MNS_Fund_Analyser_Masters_Dropdowns_Synced.html` as the design and workflow reference. The request is to plan an additive enhancement. The HTML’s inline guidance, prototype credentials, and sample records describe the demo. The proposed application behavior is defined below.
 
 ## Existing project and integration boundary

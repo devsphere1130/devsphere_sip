@@ -3,7 +3,7 @@ from django.urls import path
 from .authentication import PortalLogin, PortalRefresh
 from .masters import CategoryBackup, CategoryView
 from .views import (
-    AccountDetail, AccountList, ExtractionQualityView, ExtractionView, FileItemView, FileView, GoalAssignmentView, ImportView, MemberView, RecordView,
+    AccountDetail, AccountList, ExtractionQualityView, ExtractionView, FileItemView, FileView, GoalAssignmentView, GoalInvestmentsView, ImportView, InvestmentTransactionsView, MemberView, RecordView,
     SessionView, WorkspaceView,
 )
 from .valuations import HoldingValuations
@@ -26,8 +26,15 @@ urlpatterns = [
     path('categories/<int:category_id>/', CategoryView.as_view()),
     path('records/<str:kind>/', RecordView.as_view()),
     path('records/<str:kind>/<int:record_id>/', RecordView.as_view()),
+    path('records/goal/<int:record_id>/investments/', GoalInvestmentsView.as_view()),
+    path('accounts/<int:account_id>/records/goal/<int:record_id>/investments/', GoalInvestmentsView.as_view()),
     path('records/goal/<int:record_id>/investments/<int:investment_id>/', GoalAssignmentView.as_view()),
     path('accounts/<int:account_id>/records/goal/<int:record_id>/investments/<int:investment_id>/', GoalAssignmentView.as_view()),
+    path('records/investment/<int:record_id>/transactions/', InvestmentTransactionsView.as_view()),
+    path('records/investment/<int:record_id>/transactions/<int:transaction_id>/', InvestmentTransactionsView.as_view()),
+    path('accounts/<int:account_id>/records/investment/<int:record_id>/transactions/', InvestmentTransactionsView.as_view()),
+    path('accounts/<int:account_id>/records/investment/<int:record_id>/transactions/<int:transaction_id>/',
+         InvestmentTransactionsView.as_view()),
     path('accounts/<int:account_id>/records/<str:kind>/', RecordView.as_view()),
     path('accounts/<int:account_id>/records/<str:kind>/<int:record_id>/', RecordView.as_view()),
     path('files/', FileView.as_view()),

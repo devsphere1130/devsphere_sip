@@ -1,7 +1,7 @@
 // Synthetic CAS fixtures. Investor names, PAN placeholders and folio numbers are invented. INF846K01CH7 is a public
 // scheme ISIN; the other ISIN-shaped codes are illustrative and only need to be distinct for these parser tests.
 import { describe, expect, it } from 'vitest';
-import { CAS_SCHEMA_VERSION, aggregateHoldings, parseCas } from '../casText.js';
+import { CAS_SCHEMA_VERSION, aggregateHoldings, parseCas, transactionType } from '../casText.js';
 import { parseDate } from '../statementText.js';
 
 const AXIS_DG = 'INF846K01DP8'; // illustrative Direct Growth code
@@ -250,5 +250,50 @@ describe('CAS holdings parser (cas-holdings-v2)', () => {
     expect(result.raw.sections).toHaveLength(2);
     expect(result.holdings).toHaveLength(1);
     expect(result.raw.sections[0]).toMatchObject({ isin: AXIS_RG, units: 85, closing_text: 'Closing Unit Balance: 85.000' });
+  });
+});
+
+describe('CAS transaction lines', () => {
+  const fund = (transactions, closing) => parseCas(statement(scheme({
+    name: 'Axis Focused Fund - Regular Plan - Growth', isin: AXIS_RG, closing, nav: '100.00', transactions,
+  }))).holdings[0];
+
+  it('keeps SIP, lumpsum and redemption lines that agree with the running unit balance', () => {
+    const holding = fund([
+      '05-Jun-2026 SIP Purchase - Instalment 1 10,000.00 100.000 100.00 100.000',
+      '*** Stamp Duty *** 0.50',
+      '10-Jun-2026 Purchase 5,000.00 50.000 100.00 150.000',
+      '20-Jun-2026 Redemption (2,000.00) (20.000) 100.00 130.000',
+    ], '130.000');
+    expect(holding.units).toBe(130);
+    expect(holding.transactions).toEqual([
+      { date: '2026-06-05', type: 'sip', amount: 10000, units: 100, nav: 100, description: 'SIP Purchase - Instalment 1', page: 1 },
+      { date: '2026-06-10', type: 'purchase', amount: 5000, units: 50, nav: 100, description: 'Purchase', page: 1 },
+      { date: '2026-06-20', type: 'redemption', amount: 2000, units: 20, nav: 100, description: 'Redemption', page: 1 },
+    ]);
+  });
+
+  it('skips lines whose balance, amount or sign does not check out', () => {
+    const holding = fund([
+      '05-Jun-2026 SIP Purchase 10,000.00 100.000 100.00 999.000',
+      '06-Jun-2026 Purchase 9,000.00 100.000 100.00 1,099.000',
+      '07-Jun-2026 Purchase (1,000.00) (10.000) 100.00 1,089.000',
+      '08-Jun-2026 Additional Purchase 1,000.00 10.000 100.00 1,099.000',
+      '09-Jun-2026 Bonus Allotment 1,000.00 10.000 100.00 1,109.000',
+    ], '1,109.000');
+    expect(holding.transactions.map((row) => row.type)).toEqual(['purchase']);
+    expect(holding.transactions[0].date).toBe('2026-06-08');
+  });
+
+  it('classifies descriptions without guessing', () => {
+    expect(transactionType('Systematic Withdrawal Plan')).toBe('redemption');
+    expect(transactionType('Switch Out - To Liquid Fund')).toBeNull();
+    expect(transactionType('Switch In - Purchase')).toBeNull();
+    expect(transactionType('STP In')).toBeNull();
+    expect(transactionType('Dividend Reinvestment')).toBeNull();
+    expect(transactionType('Systematic Investment Purchase')).toBe('sip');
+    expect(transactionType('*** Stamp Duty ***')).toBeNull();
+    expect(transactionType('Bonus Allotment')).toBeNull();
+    expect(transactionType('Change of address')).toBeNull();
   });
 });

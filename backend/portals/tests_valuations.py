@@ -2,9 +2,11 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import SimpleTestCase
 from rest_framework.test import APITestCase
 
+from .amfi import ProviderError, fetch_amfi_latest
 from .financial_valuation import BONDS, FD, KVP, NSC, PPF, value_record
 from .models import Category, Document, PortalAccount, Record
 
@@ -208,3 +210,53 @@ class ValuationWorkspaceTests(APITestCase):
         self.assertEqual(result['valuations'][holding.pk]['latest_nav'], 10.5)
         self.assertEqual(result['results'][holding.pk]['current_value'], '105.00')
         self.assertEqual(result['results'][holding.pk]['comparison'], '25.00')
+        amfi.return_value[0]['nav'] = 11.5
+        with patch('portals.valuations.timezone.localdate', return_value=TODAY):
+            refreshed = self.client.post('/api/portal/holding-valuations/', {'refresh': True}).data
+        amfi.assert_called_with(refresh=True)
+        self.assertEqual(refreshed['results'][holding.pk]['current_value'], '115.00')
+
+    @patch('portals.views.fetch_amfi_latest')
+    def test_workspace_revalues_mutual_fund_goal_at_latest_nav(self, amfi):
+        account = PortalAccount.objects.create(role='client', name='Client', email='investor@example.test',
+                                               username='investor', permissions=['investment', 'investment_goals'])
+        funds = Category.objects.get(kind='investment', name='Mutual Funds')
+        goal_category = Category.objects.get(kind='goal', name='Retirement')
+        goal = Record.objects.create(account=account, category=goal_category, kind='goal',
+                                     data={'name': 'Retirement', 'target': 1000})
+        fund = Record.objects.create(
+            account=account, category=funds, kind='investment', assigned_goal=goal,
+            data={'name': 'Fund', 'invested': 95, 'value': 100, 'details': {
+                'ISIN': 'INF000000001', 'Units': '10.125', 'Statement NAV': '9.875', 'Statement date': '2024-12-30',
+            }},
+        )
+        amfi.side_effect = [
+            [{'scheme_code': '100', 'isin': 'INF000000001', 'date': '31-Dec-2024', 'nav': 10.5}],
+            [{'scheme_code': '100', 'isin': 'INF000000001', 'date': '01-Jan-2025', 'nav': 11.5}],
+            ProviderError('Feed unavailable'),
+        ]
+        self.client.force_authenticate(user=account, token={'role': 'client'})
+        with patch('portals.views.timezone.localdate', return_value=TODAY):
+            for expected, nav in [('106.31', '10.5'), ('116.44', '11.5'), ('100.00', None)]:
+                payload = self.client.get('/api/portal/workspace/?module=investment').data
+                valuation = next(row['valuation'] for row in payload['records'] if row['id'] == fund.pk)
+                self.assertEqual(valuation['display_value'], expected)
+                self.assertEqual(valuation['inputs'].get('latest_nav'), nav)
+                self.assertEqual(valuation['statement_value'], '100.00')
+                self.assertEqual(valuation['inputs']['statement_nav'], '9.875')
+                self.assertEqual(payload['investment_summary']['goal_allocations'][goal.pk]['total_value'], expected)
+        self.assertEqual(amfi.call_count, 3)
+        fund.refresh_from_db()
+        self.assertEqual(fund.data['value'], 100)
+
+    def test_manual_nav_refresh_bypasses_cached_feed(self):
+        with patch('portals.amfi.fetch_url') as fetch:
+            cache.delete_many(['portal:amfi:latest', 'portal:amfi:latest:stale', 'portal:amfi:latest:refresh-lock'])
+            self.addCleanup(cache.delete_many, ['portal:amfi:latest', 'portal:amfi:latest:stale', 'portal:amfi:latest:refresh-lock'])
+            fetch.return_value.text = '100;INF000000001;-;Fund;10.5;31-Dec-2024'
+            self.assertEqual(fetch_amfi_latest()[0]['nav'], 10.5)
+            fetch.return_value.text = '100;INF000000001;-;Fund;11.5;01-Jan-2025'
+            self.assertEqual(fetch_amfi_latest()[0]['nav'], 10.5)
+            self.assertEqual(fetch_amfi_latest(refresh=True)[0]['nav'], 11.5)
+            self.assertEqual(fetch_amfi_latest()[0]['nav'], 11.5)
+            self.assertEqual(fetch.call_count, 2)
