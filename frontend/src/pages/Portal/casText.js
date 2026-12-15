@@ -6,7 +6,9 @@
 //
 // Rules:
 // - Closing units come only from a statement "Closing (Unit) Balance" line (detail section) or the portfolio
-//   summary table. Transaction units and running balances are never used, and missing units are never inferred.
+//   summary table. Transaction units and running balances are never used for them, and missing units are never inferred.
+// - Transaction lines (date, description, amount, units, NAV, unit balance) are kept separately on each detail holding.
+//   A line is kept only when its type is recognised, amount ≈ units × NAV, and the running unit balance agrees.
 // - A detail section's folio is the "Folio No" printed in it; failing that, the summary row with the same ISIN and
 //   exactly the same closing units (CDSL prints folios only in the summary).
 // - The same folio and scheme printed twice with the same units is a repeated section: kept once.
@@ -32,6 +34,10 @@ const amcLabel = /AMC\s*Name\s*[:=]\s*(.+?)(?:\s{2,}|$)/i;
 const amcHeading = /^([A-Z][\w&.'() -]{1,60}?\bMutual\s+Fund)\s*$/i;
 const dematMfRow = /^(INF[A-Z0-9]{9})\s+((?:[\d,]+\.\d+|--)\s+){5}[\d,]+\.\d+\s+[\d,]+\.\d+$/;
 const DATE_TOKEN = String.raw`\d{1,2}[-/.](?:[A-Za-z]{3,9}|\d{1,2})[-/.]\d{4}`;
+const openingUnits = /\bOpening\s*(?:Unit\s*)?Balance\s*[:=]?\s*(\(?-?[\d,]+(?:\.\d+)?\)?)/i;
+const SIGNED = String.raw`\(?-?[\d,]+\.\d+\)?`;
+const transactionRow = new RegExp(String.raw`^(${DATE_TOKEN})\s+(.+?)\s+(${SIGNED})\s+(${SIGNED})\s+(${SIGNED})\s+(${SIGNED})\s*$`);
+const OUTFLOWS = new Set(['redemption']);
 
 const normalizeFolio = (value) => String(value ?? '').replace(/\s+/g, '').toUpperCase();
 const sameUnits = (a, b) => Math.abs(a - b) < 1e-6;
@@ -39,6 +45,56 @@ const planOf = (name) => (/\bdirect\b/i.test(name) ? 'Direct' : /\bregular\b/i.t
 const optionOf = (name) => (/\b(?:idcw|dividend|payout|reinvest)/i.test(name) ? 'IDCW'
   : /\bgrowth\b/i.test(name) ? 'Growth' : /\bbonus\b/i.test(name) ? 'Bonus' : '');
 const evidence = (value, page, text, source) => ({ value, page: page ?? null, text: text ?? null, source });
+
+const signedNumber = (text) => {
+  const value = number(text.replace(/[()-]/g, ''));
+  return /^\(.*\)$|^-/.test(text) ? -value : value;
+};
+const rounded = (value, places) => Number(value.toFixed(places));
+
+// Only SIP, lumpsum purchase and redemption lines are kept. Stamp duty, STT and load lines carry no units of their
+// own; bonus and merger units carry no money invested; switches, STPs and dividend reinvestments are not tracked.
+// Unknown descriptions are skipped, never guessed.
+export function transactionType(description) {
+  if (/stamp\s*duty|\bstt\b|\btds\b|\bload\b|\btax\b|bonus|merger|consolidat/i.test(description)) return null;
+  if (/switch|\bstp\b|transfer|reinvest/i.test(description)) return null;
+  if (/redemption|redeem|withdrawal|\bswp\b|repurchase/i.test(description)) return 'redemption';
+  if (/\bsip\b|systematic/i.test(description)) return 'sip';
+  if (/purchase|investment|allotment|\bnfo\b|subscription/i.test(description)) return 'purchase';
+  return null;
+}
+
+function sectionTransactions(lines) {
+  const kept = [];
+  let balance = null;
+  for (const { text, page } of lines) {
+    const opening = text.match(openingUnits);
+    if (opening) {
+      balance = signedNumber(opening[1]);
+      continue;
+    }
+    const match = text.match(transactionRow);
+    if (!match) continue;
+    const [, day, rawDescription, amountText, unitsText, navText, balanceText] = match;
+    const [amount, units, nav, after] = [amountText, unitsText, navText, balanceText].map(signedNumber);
+    const before = balance;
+    balance = after;
+    const description = rawDescription.trim();
+    const type = transactionType(description);
+    const date = parseDate(day);
+    if (!type || !date || ![amount, units, nav, after].every(Number.isFinite) || !(nav > 0)) continue;
+    const outflow = OUTFLOWS.has(type);
+    const size = { amount: Math.abs(amount), units: Math.abs(units) };
+    if (!(size.amount > 0 && size.units > 0) || ((amount < 0 || units < 0) && !outflow)) continue;
+    if (Math.abs(size.amount - size.units * nav) > Math.max(1, size.amount / 100)) continue;
+    if (before != null && Math.abs(before + (outflow ? -size.units : size.units) - after) > 0.0015) continue;
+    kept.push({
+      date, type, amount: rounded(size.amount, 2), units: rounded(size.units, 4), nav: rounded(nav, 4),
+      description: description.slice(0, 120), page,
+    });
+  }
+  return kept;
+}
 
 function toPages(input) {
   if (Array.isArray(input)) return input.map((page) => String(page ?? ''));
@@ -155,6 +211,7 @@ function detailSections(lines) {
       name: name.slice(0, 250), isin, code: (heading?.text.match(/^([A-Z0-9]{2,12})\s*[-–]/i) ?? [])[1] ?? '',
       amc: amc?.value ?? '', folio: folioLine ? normalizeFolio(folioLine.text.match(folioPattern)[1]) : '',
       units, statement_nav: navValues.size === 1 ? [...navValues][0] : null, page,
+      transactions: sectionTransactions(schemeLines),
       evidence: {
         name: evidence(name, heading?.page ?? null, heading?.text.slice(0, 160) ?? null, 'detail'),
         amc,
@@ -193,7 +250,7 @@ function holdingFrom(section, statementDate, statementEvidence) {
     name: section.name, isin: section.isin, code: section.code, amc: section.amc, folio: section.folio,
     plan: planOf(section.name), option: optionOf(section.name), units: section.units,
     statement_nav: section.statement_nav, cost: null, statement_date: statementDate,
-    source_page: section.page, source: 'detail', status: 'OK', issues: [],
+    source_page: section.page, source: 'detail', status: 'OK', issues: [], transactions: section.transactions,
     evidence: { ...section.evidence, statement_date: statementEvidence },
   };
 }
@@ -287,7 +344,7 @@ export function parseCas(pagesInput, { summaryPages } = {}) {
     holdings.push({
       name, isin: row.isin, code: '', amc: known?.amc ?? '', folio: row.folio, plan: planOf(name), option: optionOf(name),
       units: row.units, statement_nav: row.nav, cost: row.cost, statement_date: statement.statement_date,
-      source_page: row.page, source: 'summary',
+      source_page: row.page, source: 'summary', transactions: [],
       status: conflict ? 'NEEDS_REVIEW' : 'OK',
       issues: [conflict || 'No transactions this period; closing units taken from the portfolio summary.',
         ...(known ? [] : ['Scheme name not found; ISIN shown instead.'])],

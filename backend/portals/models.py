@@ -128,6 +128,69 @@ class Record(models.Model):
         ]
 
 
+class InvestmentGoalAssignment(models.Model):
+    investment = models.ForeignKey(Record, on_delete=models.CASCADE, related_name='goal_assignment_history')
+    goal = models.ForeignKey(Record, on_delete=models.CASCADE, related_name='investment_assignment_history')
+    starts_on = models.DateField()
+    ends_on = models.DateField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['investment'], condition=models.Q(ends_on__isnull=True), name='portal_open_investment_goal',
+            ),
+        ]
+
+
+class InvestmentStatementValue(models.Model):
+    investment = models.ForeignKey(Record, on_delete=models.CASCADE, related_name='statement_values')
+    statement_date = models.DateField()
+    value = models.DecimalField(max_digits=18, decimal_places=2)
+    invested = models.DecimalField(max_digits=18, decimal_places=2, null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['investment', 'statement_date'], name='portal_investment_statement_day',
+            ),
+        ]
+
+
+class InvestmentTransaction(models.Model):
+    """One mutual fund SIP, lumpsum purchase or redemption. Units and amount are stored positive; the type gives
+    the direction. Entries dated on or before the investment's statement date are already in its closing units."""
+
+    class Type(models.TextChoices):
+        PURCHASE = 'purchase', 'Lumpsum purchase'
+        SIP = 'sip', 'SIP'
+        REDEMPTION = 'redemption', 'Redemption'
+
+    class Source(models.TextChoices):
+        MANUAL = 'manual', 'Manual entry'
+        CAS = 'cas', 'CAS import'
+
+    investment = models.ForeignKey(Record, on_delete=models.CASCADE, related_name='transactions')
+    date = models.DateField()
+    type = models.CharField(max_length=12, choices=Type.choices)
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    units = models.DecimalField(max_digits=20, decimal_places=4)
+    nav = models.DecimalField(max_digits=18, decimal_places=4)
+    description = models.CharField(max_length=120, blank=True)
+    source = models.CharField(max_length=8, choices=Source.choices)
+    document = models.ForeignKey(Document, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    OUTFLOWS = frozenset({Type.REDEMPTION})
+
+    class Meta:
+        ordering = ['date', 'id']
+        indexes = [models.Index(fields=['investment', 'date'])]
+
+    @property
+    def direction(self):
+        return -1 if self.type in self.OUTFLOWS else 1
+
+
 class StoredFile(models.Model):
     """An original PDF kept in private, encrypted storage. The bytes live in the storage backend, never here."""
 

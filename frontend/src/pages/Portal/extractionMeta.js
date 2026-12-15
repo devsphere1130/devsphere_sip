@@ -2,7 +2,7 @@
 // It describes how the browser read the PDF; the original file is not uploaded or stored.
 
 // Bump when parsing rules change, so stored documents show which rules produced their rows.
-export const EXTRACTOR_VERSION = 'browser-1.2.3';
+export const EXTRACTOR_VERSION = 'browser-1.2.4';
 
 export function extractionMethod(pagesRead, pagesOcr) {
   if (!pagesRead) return 'none';
@@ -30,7 +30,7 @@ export function buildExtractionMeta({ suggestion, pagesTotal, pagesRead, pagesOc
     record_count: rowCount,
     status,
     validation_errors: errors.slice(0, 50),
-    warnings: allWarnings.slice(0, 50),
+    warnings: allWarnings.slice(0, 50).map((text) => String(text).slice(0, 500)),
     quality: quality?.counts ?? {},
     source_evidence: sourceEvidence,
   };

@@ -6,10 +6,7 @@ import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detai
 import { portalRequest } from './api.js';
 import { PolicyOverview } from './PolicyOverview.jsx';
 import { ValuationNotes, ValuationStatus, valuationEntries } from './ValuationView.jsx';
-import { portfolioKpiValue, valuationMoney } from './valuation.js';
-
-const navFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 6 });
-const formatNav = (value) => value > 0 ? navFormat.format(value) : 'Pending';
+import { formatNav, portfolioKpiValue, valuationMoney } from './valuation.js';
 
 export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled, emptyMessage }) {
   const family = account?.role === 'family';
@@ -22,9 +19,15 @@ export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled,
       const change = valuation ? valuation.comparison : hasUnits ? holdingChange(row) : null;
       const tone = change > 0 ? 'portal-holding-gain' : change < 0 ? 'portal-holding-loss' : '';
       const navChange = change == null ? null : ((row.data.latest_nav - row.data.statement_nav) / row.data.statement_nav * 100);
-      const edit = (key, label, props = {}) => <input {...props} aria-label={label + ' for holding ' + (index + 1)}
-        value={row.data[key] ?? ''} disabled={disabled}
+      const edit = (key, label, props = {}) => {
+        const proof = row.data.evidence?.[key];
+        const uncertain = (key === 'name' || key === 'units') && (row.data[key] == null || row.data[key] === '')
+          || proof?.embedded_check === 'conflict' || (proof?.ocr_confidence != null && proof.ocr_confidence < 60);
+        return <input {...props} aria-label={label + ' for holding ' + (index + 1)} aria-invalid={uncertain || undefined}
+          className={uncertain ? 'portal-extracted-field--uncertain' : undefined}
+          value={row.data[key] ?? ''} disabled={disabled}
         onChange={(event) => onFieldChange(index, key, event.target.value)} />;
+      };
       return [row.id, [
         ...(ownerFor ? [ownerFor(row)] : family ? [memberName(account, row.member)] : []),
         onFieldChange ? <div className="portal-ocr-scheme">
@@ -46,24 +49,28 @@ export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled,
         <span className={tone}>{change > 0 ? '+' : ''}{valuation ? valuationMoney(change) : money(change)}</span>,
         row.data.nav_date ? <>{dateLabel(row.data.nav_date)}{row.data.latest_nav_source && <small>{row.data.latest_nav_source}</small>}</> : 'Pending',
         <>{valuation ? <ValuationStatus status={valuation.status} />
-          : <Badge tone="gold">{onFieldChange ? 'Review OCR' : 'CAS extracted'}</Badge>}<small>{row.document_name}</small></>,
+          : <Badge tone="gold">{onFieldChange ? 'Review OCR' : 'CAS extracted'}</Badge>}<small>{row.document_name}</small>
+          {(row.data.source_pages?.length || row.data.source_page) && <small>PDF page{row.data.source_pages?.length > 1 ? 's' : ''}{' '}
+            {(row.data.source_pages ?? [row.data.source_page]).join(', ')}</small>}</>,
       ]];
     })} empty={emptyMessage || 'No mutual fund records imported.'} /></div>;
 }
 
 export function useHoldingValuations(rows, { account, admin, member, preview }) {
-  const [refresh, setRefresh] = useState(0);
+  const [refresh, setRefresh] = useState(null);
   const [quotes, setQuotes] = useState(null);
   const holdings = rows.map((row) => [row.id, row.updated_at]);
   const endpoint = account && (admin || preview) ? 'accounts/' + account.id + '/holding-valuations/' : 'holding-valuations/';
-  const requestKey = JSON.stringify([endpoint, member, holdings, Boolean(preview), refresh, account?.id]);
+  const scopeKey = JSON.stringify([endpoint, member, holdings, Boolean(preview)]);
+  const requestKey = JSON.stringify([scopeKey, refresh?.scope === scopeKey ? refresh.count : 0]);
   const current = quotes?.key === requestKey ? quotes : null;
   useEffect(() => {
-    const [url, owner, requestedHoldings, isPreview] = JSON.parse(requestKey);
+    const [scope, refreshCount] = JSON.parse(requestKey);
+    const [url, owner, requestedHoldings, isPreview] = JSON.parse(scope);
     if (!requestedHoldings.length) return;
     let active = true;
     portalRequest(url, {
-      method: 'POST', data: { member: owner ?? null },
+      method: 'POST', data: { member: owner ?? null, ...(refreshCount ? { refresh: true } : {}) },
       params: isPreview ? { preview: 1 } : undefined,
     }).then((result) => {
       if (active) setQuotes({ key: requestKey, ...result });
@@ -78,7 +85,7 @@ export function useHoldingValuations(rows, { account, admin, member, preview }) 
     const valuation = current?.results?.[row.id] ?? row.valuation;
     return { ...row, valuation, data: { ...row.data, ...quote } };
   });
-  return { valued, current, refreshQuotes: () => setRefresh((value) => value + 1) };
+  return { valued, current, refreshQuotes: () => setRefresh((previous) => ({ scope: scopeKey, count: (previous?.count ?? 0) + 1 })) };
 }
 
 function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload, ownerFor }) {

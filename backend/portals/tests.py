@@ -1,4 +1,5 @@
 import hashlib
+from datetime import date
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -48,13 +49,12 @@ class PortalTests(APITestCase):
     def patch_account(self, account, changes):
         return self.client.patch(f'/api/portal/accounts/{account.id}/', changes, format='json')
 
-    def test_sessions_permissions_and_advisor_api_are_isolated(self):
+    def test_sessions_and_portal_permissions_are_isolated(self):
         family_token = self.login('family', self.family.username)
         self.request_as(family_token)
         self.assertEqual(self.get('session/').data['role'], 'family')
         self.assertEqual(self.get('accounts/').status_code, 403)
         self.assertEqual(self.get(f'accounts/{self.individual.id}/workspace/').status_code, 403)
-        self.assertEqual(self.client.get('/api/clients/').status_code, 401)
         self.assertEqual(self.post('refresh/', {'refresh': family_token['refresh']}).status_code, 200)
 
         self.request_as(self.login('admin', self.admin.email))
@@ -109,7 +109,6 @@ class PortalTests(APITestCase):
     def test_admin_creates_family_and_preview_follows_permissions(self):
         tokens = self.login('admin', self.admin.email)
         self.request_as(tokens)
-        self.assertEqual(self.client.get('/api/clients/').status_code, 200)
         self.assertEqual(self.post('refresh/', {'refresh': tokens['refresh']}).status_code, 200)
         response = self.post('accounts/', {
             'name': 'New Household', 'role': 'family', 'username': ' NEW-household ',
@@ -340,6 +339,53 @@ class PortalTests(APITestCase):
         url = f'/api/portal/records/goal/{result.data["id"]}/investments/{investment_id}/'
         self.assertEqual(self.client.delete(url).status_code, 204)
         self.assertEqual(self.post('records/goal/', goal).status_code, 201)
+
+    def test_assign_existing_investments_preserves_earlier_months(self):
+        self.request_as(self.login('family', self.family.email))
+
+        def deposit(name, member, balance):
+            response = self.post('records/investment/', {
+                'member': member.id, 'category': self.investment_category.id,
+                'data': {'name': name, 'value': balance, 'details': {'Statement date': '2026-10-31'}},
+            })
+            self.assertEqual(response.status_code, 201, response.data)
+            return response.data['id']
+
+        with patch('portals.views.timezone.localdate', return_value=date(2026, 10, 1)):
+            created = self.post('records/goal/', {
+                'member': self.first.id, 'category': self.goal_category.id,
+                'data': {'name': 'Home purchase', 'target': 2000, 'status': 'In Progress'},
+            })
+        self.assertEqual(created.status_code, 201, created.data)
+        goal_id = created.data['id']
+        path = f'records/goal/{goal_id}/investments/'
+        with patch('portals.views.timezone.localdate', return_value=date(2026, 10, 31)):
+            first_id = deposit('First deposit', self.first, 200)
+            second_id = deposit('Second deposit', self.first, 600)
+            other_id = deposit('Other member deposit', self.second, 500)
+            self.assertEqual(self.post(path, {'investments': [first_id]}).status_code, 204)
+            self.assertEqual(self.post(path, {'investments': [other_id]}).status_code, 400)
+        with patch('portals.views.timezone.localdate', return_value=date(2026, 11, 30)):
+            self.assertEqual(self.post(path, {'investments': [first_id, second_id]}).status_code, 204)
+            self.assertEqual(Record.objects.filter(assigned_goal_id=goal_id).count(), 2)
+            edited = self.post(f'records/goal/{goal_id}/', {
+                'member': self.first.id, 'category': self.goal_category.id,
+                'data': {'name': 'Home', 'target': 2000, 'status': 'In Progress'},
+            })
+            self.assertCountEqual(edited.data['investments'], [first_id, second_id])
+            removed = self.client.delete(f'/api/portal/{path}{first_id}/')
+            self.assertEqual(removed.status_code, 204)
+            history = self.get(path)
+        self.assertEqual(history.status_code, 200)
+        november, october = history.data
+        self.assertEqual(november['investment_count'], 1)
+        # No November statement: the 31 October value is carried forward and counted as carried.
+        self.assertEqual((november['missing_count'], november['carried_count']), (0, 1))
+        self.assertEqual(november['statement_value'], '600.00')
+        self.assertEqual(october['investment_count'], 1)
+        self.assertEqual(october['statement_value'], '200.00')
+        self.request_as(self.login('client', self.individual.email))
+        self.assertEqual(self.get(path).status_code, 404)
 
     def test_admin_manages_goals_for_a_client_account(self):
         self.request_as(self.login('admin', self.admin.email))

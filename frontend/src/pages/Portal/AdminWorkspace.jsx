@@ -8,6 +8,7 @@ import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage, useHoldi
 import { AccountPicker } from './AccountPicker.jsx';
 import { HoldingsWorkspace } from './HoldingsWorkspace.jsx';
 import { GoalsPage, InvestmentDashboard, InvestmentDetail, InvestmentTable } from './Investments.jsx';
+import { FundPage, isMutualFund } from './FundPage.jsx';
 import { portfolioKpiValue, valuationMoney } from './valuation.js';
 import { RecordForm, UploadForm } from './RecordForms.jsx';
 import { confirmAction, confirmDelete, errorAlert, successAlert } from './alerts.js';
@@ -462,6 +463,20 @@ function FamilyDetail({ account, workspace, edit, onMember, onUpload, go }) {
   </>;
 }
 
+function OwnerChooser({ accounts, label, what, onChoose }) {
+  const [id, setId] = useState('');
+  const owner = accounts.find((row) => String(row.id) === String(id));
+  return <>
+    <p>Choose the client account for this {what}. Search by client name, email, or ID.</p>
+    <AccountPicker accounts={accounts} selected={id} setSelected={setId} autoSelectSingle inlineOptions />
+    <div className="portal-actions">
+      <button type="button" className="portal-primary" disabled={!owner} onClick={() => onChoose(owner)}>
+        Continue to {label}
+      </button>
+    </div>
+  </>;
+}
+
 const portfolioActions = {
   manual: { title: 'Choose account for manual entry', label: 'Add Manually', kind: 'investment', type: 'record' },
   upload: { title: 'Choose account for statement upload', label: 'Upload Statement PDF', kind: 'investment', type: 'upload' },
@@ -471,9 +486,12 @@ const portfolioActions = {
 export function AdminWorkspace({ page, accounts, selected, setSelected, workspace, categories, reload, go }) {
   const [modal, setModal] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [fundId, setFundId] = useState(null);
+  useEffect(() => { setFundId(null); }, [page, selected]);
   const [error, setError] = useState('');
   const [investmentSearch, setInvestmentSearch] = useState('');
   const [investmentPage, setInvestmentPage] = useState(1);
+  const [investmentCategory, setInvestmentCategory] = useState('');
   const [accountAction, setAccountAction] = useState(null);
   const [actionAccountId, setActionAccountId] = useState('');
   const portfolioAction = portfolioActions[accountAction];
@@ -546,6 +564,10 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     }
   }
 
+  function uploadInvestmentStatement(row) {
+    setModal({ type: 'upload', kind: 'investment', account: byId(row.account), member: row.member, category: row.category });
+  }
+
   async function deleteInvestment(row) {
     if (await confirmDelete(row.data.name)) {
       await adminDelete('accounts/' + row.account + '/records/investment/' + row.id + '/', row.data.name);
@@ -600,23 +622,36 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       const goalInvestmentSummary = selected
         ? workspace.investment_summary?.accounts?.[selected] : workspace.investment_summary;
       content = <GoalsPage key={selected} goals={recordsOf(records, 'goal')} investments={recordsOf(records, 'investment')}
-        account={account} label="Administration" owner={ownerName}
+        account={account} accountFor={(row) => byId(row.account)} accountScoped label="Administration" owner={ownerName}
         summary={goalInvestmentSummary}
         onEdit={(row) => {
           if (!row) requestPortfolioAction('goal');
           else setModal({ account: byId(row.account), row, kind: 'goal', type: 'record' });
         }}
-        onDelete={deleteGoal} onUnassign={unassignGoal}>
-        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all /></Panel>
+        onDelete={deleteGoal} onUnassign={unassignGoal} onAssigned={reload} onUploadInvestment={uploadInvestmentStatement}
+        canEditTransactions>
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all searchInsideDropdown /></Panel>
       </GoalsPage>;
       break;
     }
     case 'investments': {
       const investments = recordsOf(records, 'investment');
+      const fund = investments.find((row) => row.id === fundId);
+      if (fund) {
+        content = <FundPage row={fund} account={byId(fund.account)} prefix={'accounts/' + fund.account + '/'} canEdit
+          label="Administration" backLabel="Back to investments" onBack={() => setFundId(null)}
+          onUpload={uploadInvestmentStatement} onDetails={setDetail}
+          goalName={recordsOf(records, 'goal').find((goal) => goal.id === fund.assigned_goal)?.data.name}
+          onOpenGoal={(id) => go('investments-goals?goal=' + id)} />;
+        break;
+      }
       const searchTerm = investmentSearch.trim().toLowerCase();
-      const matchingInvestments = investments.filter((row) => !searchTerm
-        || [row.data.name, row.data.institution, row.data.reference, row.category_name, ownerName(row)]
-          .some((value) => String(value ?? '').toLowerCase().includes(searchTerm)));
+      const investmentCategories = [...new Set(investments.map((row) => row.category_name).filter(Boolean))].sort();
+      const matchingInvestments = investments.filter((row) => (
+        (!investmentCategory || row.category_name === investmentCategory)
+        && (!searchTerm || [row.data.name, row.data.institution, row.data.reference, row.category_name, ownerName(row)]
+          .some((value) => String(value ?? '').toLowerCase().includes(searchTerm)))
+      ));
       const investmentPageSize = 10;
       const investmentPages = Math.max(1, Math.ceil(matchingInvestments.length / investmentPageSize));
       const currentInvestmentPage = Math.min(investmentPage, investmentPages);
@@ -624,8 +659,13 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         (currentInvestmentPage - 1) * investmentPageSize, currentInvestmentPage * investmentPageSize,
       );
       const investmentSummary = selected ? workspace.investment_summary?.accounts?.[selected] : workspace.investment_summary;
-      const docs = workspace.documents.filter((row) => row.kind === 'investment' && (!account || row.account_id === account.id));
       const investmentSearchControl = <div className="portal-actions portal-investment-listing-search">
+        <Field label="Category"><select value={investmentCategory} onChange={(event) => {
+          setInvestmentCategory(event.target.value); setInvestmentPage(1);
+        }}>
+          <option value="">All categories</option>
+          {investmentCategories.map((category) => <option key={category}>{category}</option>)}
+        </select></Field>
         <Field label="Search investments"><span className="portal-search-input">
           <Search size={16} aria-hidden="true" />
           <input type="search" placeholder="Name, owner, category, or institution" value={investmentSearch}
@@ -652,14 +692,14 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
             setSelected(value);
             setInvestmentSearch('');
             setInvestmentPage(1);
-          }} all />
-          <InvestmentTable rows={displayedInvestments} showOwner listing owner={ownerName} onView={setDetail}
+          }} all searchInsideDropdown />
+          <InvestmentTable rows={displayedInvestments} showOwner listing owner={ownerName}
+            onView={(row) => isMutualFund(row) ? setFundId(row.id) : setDetail(row)}
             onEdit={(row) => setModal({ account: byId(row.account), row, kind: 'investment', type: 'record' })}
             onDelete={deleteInvestment} />
           <Pager page={currentInvestmentPage} setPage={setInvestmentPage} total={matchingInvestments.length}
             size={investmentPageSize} showSinglePage itemLabel="investments" />
         </Panel>
-        <Panel title="Investment Documents"><DocumentTable documents={docs} accountById={byId} /></Panel>
       </>;
       break;
     }
@@ -668,9 +708,9 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     case 'insurance-health':
     case 'insurance-general':
       content = <PolicyPage key={page + selected} page={page} rows={recordsOf(records, 'policy')} account={account} admin
-          onEdit={onPolicy} onDelete={deletePolicy} onUpload={account ? () => openUpload('policy') : undefined}
+          onEdit={onPolicy} onDelete={deletePolicy} onUpload={() => account ? openUpload('policy') : setModal({ kind: 'policy', type: 'upload' })}
           nameFor={ownerName} go={go} reload={reload}>
-        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all /></Panel>
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all searchInsideDropdown /></Panel>
       </PolicyPage>;
       break;
     default:
@@ -680,7 +720,8 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
   return <>
     <ErrorText message={error} />
     {content}
-    {detail && <InvestmentDetail row={detail} account={byId(detail.account)} onClose={() => setDetail(null)} />}
+    {detail && <InvestmentDetail row={detail} account={byId(detail.account)} onClose={() => setDetail(null)}
+      onUpload={(row) => { setDetail(null); uploadInvestmentStatement(row); }} />}
     {portfolioAction && <Modal title={portfolioAction.title}
       onClose={() => setAccountAction(null)}>
       <div className="portal-form">
@@ -700,7 +741,13 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     {modal?.type === 'account' && <AccountEditor account={modal.account} role={modal.role} onClose={() => setModal(null)}
       onSaved={(row) => { onSaved(); if (!modal.account && row.role === 'family') goAccount(row, 'family-detail'); }} />}
     {modal?.type === 'member' && <MemberEditor account={modal.account} member={modal.member} onClose={() => setModal(null)} onSaved={onSaved} />}
-    {modal?.type === 'upload' && <UploadForm kind={modal.kind} initialMember={modal.member} account={modal.account}
+    {modal?.type === 'upload' && !modal.account && <Modal title="Choose account for policy upload" onClose={() => setModal(null)}>
+      <div className="portal-form">{accounts.length
+        ? <OwnerChooser accounts={accounts} label="Upload Policy PDF" what="policy upload"
+          onChoose={(owner) => { setSelected(String(owner.id)); setModal({ ...modal, account: owner }); }} />
+        : <p>Create a client account before uploading a policy.</p>}</div>
+    </Modal>}
+    {modal?.type === 'upload' && modal.account && <UploadForm kind={modal.kind} initialMember={modal.member} initialCategory={modal.category} account={modal.account}
       categories={categories} prefix={prefixFor(modal.account)} onClose={() => setModal(null)} onSaved={onSaved} />}
     {modal?.type === 'record' && (modal.account ? <RecordForm kind={modal.kind} row={modal.row} account={modal.account}
       policyPage={modal.policyPage} categories={categories}
@@ -709,10 +756,8 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       onClose={() => setModal(null)} onSaved={onSaved} />
       : <Modal title={modal.kind === 'goal' ? 'Financial Goal' : 'Add Insurance Policy'} onClose={() => setModal(null)}><div className="portal-form">
         {modal.row || !accounts.length ? <p>{modal.row ? 'The record account could not be found.' : 'Create a client account before adding a policy.'}</p>
-          : <AccountPicker accounts={accounts} selected="" setSelected={(id) => {
-            const owner = byId(id);
-            if (owner) setModal({ ...modal, account: owner });
-          }} />}
+          : <OwnerChooser accounts={accounts} label="Add Policy" what="policy"
+            onChoose={(owner) => setModal({ ...modal, account: owner })} />}
       </div></Modal>)}
   </>;
 }

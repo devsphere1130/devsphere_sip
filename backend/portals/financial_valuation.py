@@ -19,6 +19,7 @@ PPF = 'Public Provident Fund (PPF)'
 KVP = 'Kisan Vikas Patra (KVP)'
 NSC = 'National Savings Certificate (NSC)'
 BONDS = 'Bonds'
+MUTUAL_FUNDS = 'Mutual Funds'
 
 
 def decimal_value(value):
@@ -562,6 +563,42 @@ def holding_valuation(ctx, quote):
                 require_statement_date=False)
 
 
+def mutual_fund_isin(record):
+    if record.kind != 'investment' or not record.category_id or record.category.name != MUTUAL_FUNDS:
+        return None
+    details = record.data.get('details') or {}
+    isin = str(details.get('ISIN') or '').strip().upper()
+    return isin if re.fullmatch(r'INF[A-Z0-9]{8}[0-9]', isin) else None
+
+
+def mutual_fund_valuation(ctx, isin, quote, reported):
+    units = ctx.amount(ctx.details.get('Units'), 'Statement units')
+    statement_nav = decimal_value(ctx.details.get('Statement NAV'))
+    ctx.input(isin=isin, units=units, statement_nav=statement_nav if statement_nav else None)
+    if ctx.result['statement_value'] is None and units and statement_nav:
+        ctx.statement(units * statement_nav, reported)
+    if not isin or not units:
+        ctx.require('ISIN and positive statement units')
+        return
+    if not quote:
+        ctx.require('Latest AMFI NAV matched by ISIN')
+        return
+    dated, scheme = quote
+    price = decimal_value(scheme['nav'])
+    if not price or not isinstance(dated, date) or dated > ctx.today or (reported and dated < reported):
+        ctx.require('AMFI NAV dated at or after the statement and no later than today')
+        return
+    ctx.source('AMFI')
+    ctx.input(latest_nav=price, scheme_code=scheme['scheme_code'])
+    stale = (ctx.today - dated).days > 7
+    if reported is None or reported < dated:
+        ctx.warn('The estimate uses recorded statement units. Later transactions may change the value.')
+    if reported is None:
+        ctx.require('Statement date')
+    ctx.current(units * price, dated, 'AMFI NAV × statement units', 'STALE' if stale else 'ESTIMATED',
+                require_statement_date=False)
+
+
 def value_record(record, today, *, amfi_quote=None, quotes=()):
     category = record.category.name if record.category_id else record.data.get('policy_type', 'Mutual Funds')
     ctx = Valuation(record, today, category)
@@ -575,7 +612,9 @@ def value_record(record, today, *, amfi_quote=None, quotes=()):
                 ulip_valuation(ctx, quotes)
         elif record.kind == 'investment':
             reported = investment_statement(ctx)
-            if category == FD:
+            if category == MUTUAL_FUNDS:
+                mutual_fund_valuation(ctx, mutual_fund_isin(record), amfi_quote, reported)
+            elif category == FD:
                 fd_valuation(ctx)
             elif category == PPF:
                 ppf_valuation(ctx, reported)

@@ -13,9 +13,6 @@
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "axios": "^1.21.0",
-    "exceljs": "^4.4.0",
-    "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.9",
     "lucide-react": "^0.468.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",

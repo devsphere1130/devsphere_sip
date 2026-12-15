@@ -1,6 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { Search } from 'lucide-react';
 import { Field, Select } from './components.jsx';
+
+const allClients = { id: '', name: 'All Clients' };
 
 function accountMatches(row, query) {
   const terms = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -8,17 +10,18 @@ function accountMatches(row, query) {
   return terms.every((term) => values.some((value) => value.includes(term)));
 }
 
-export function SearchAccountPicker({ accounts, selected, setSelected, label = 'Search clients', disabled = false, familyMember = false }) {
+export function SearchAccountPicker({ accounts, selected, setSelected, label = 'Search clients', disabled = false, familyMember = false, all = false }) {
   const listId = useId();
   const current = accounts.find((row) => String(row.id) === selected);
   const [query, setQuery] = useState(() => current?.name ?? '');
   const [searching, setSearching] = useState(false);
   const [active, setActive] = useState(-1);
   const term = query.trim();
-  const matching = !disabled && searching && /[\p{L}\p{N}]/u.test(term)
+  const matching = !disabled && searching && ((all && !term) || /[\p{L}\p{N}]/u.test(term))
     ? accounts.filter((row) => accountMatches(row, term)) : [];
-  const expanded = matching.length > 0;
-  const activeId = expanded && matching[active] ? listId + '-' + matching[active].id : undefined;
+  const options = all && searching && !disabled ? [allClients, ...matching] : matching;
+  const expanded = options.length > 0;
+  const activeId = expanded && options[active] ? listId + '-option-' + active : undefined;
 
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
@@ -26,7 +29,7 @@ export function SearchAccountPicker({ accounts, selected, setSelected, label = '
 
   function choose(row) {
     setSelected(String(row.id));
-    setQuery(row.name);
+    setQuery(all ? '' : row.name);
     setSearching(false);
     setActive(-1);
   }
@@ -35,58 +38,61 @@ export function SearchAccountPicker({ accounts, selected, setSelected, label = '
     if (event.key === 'Escape' && expanded) {
       event.preventDefault();
       event.stopPropagation();
+      if (all) setQuery('');
       setSearching(false);
       setActive(-1);
+    } else if (all && !expanded && event.key === 'ArrowDown') {
+      event.preventDefault();
+      setSearching(true);
+      setActive(0);
     } else if (expanded && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
-      const last = matching.length - 1;
+      const last = options.length - 1;
       setActive((index) => event.key === 'ArrowDown' ? Math.min(index + 1, last) : index <= 0 ? last : index - 1);
     } else if (event.key === 'Enter' && activeId) {
       event.preventDefault();
-      choose(matching[active]);
+      choose(options[active]);
     }
   }
 
-  return <div className="portal-account-search">
+  return <div className={all ? "portal-account-search portal-account-filter" : "portal-account-search"}>
     <Field label={label}><span className="portal-search-input">
       <Search size={16} aria-hidden="true" />
       <input type="search" role="combobox" aria-autocomplete="list" aria-expanded={expanded} disabled={disabled}
         aria-controls={expanded ? listId : undefined} aria-activedescendant={activeId} autoComplete="off"
-        placeholder={familyMember ? "Name, relationship, email, or ID" : "Name, email, or ID (e.g. jay-1)"} value={query}
+        placeholder={familyMember ? "Name, relationship, email, or ID" : "Search by name, email, or ID"}
+        value={all && !searching ? (current?.name ?? allClients.name) : query}
         onChange={(event) => {
           setQuery(event.target.value);
-          setSelected('');
+          if (!all) setSelected('');
           setSearching(true);
           setActive(-1);
         }}
-        onFocus={() => { if (!selected) setSearching(true); }}
-        onBlur={() => { setSearching(false); setActive(-1); }}
+        onFocus={() => { if (all || !selected) setSearching(true); }}
+        onClick={() => { if (all) setSearching(true); }}
+        onBlur={() => { if (all) setQuery(''); setSearching(false); setActive(-1); }}
         onKeyDown={onKeyDown} />
     </span></Field>
-    {expanded && <ul className="portal-account-results portal-account-dropdown" id={listId}
-      role="listbox" aria-label={familyMember ? "Matching family members" : "Matching client accounts"}>
-      {matching.map((row, index) => <li className="portal-account-result" key={row.id} id={listId + '-' + row.id}
-        role="option" aria-selected={active === index} onMouseDown={(event) => event.preventDefault()} onClick={() => choose(row)}>
-        <span>{row.name} &middot; {row.id}</span>
-        {familyMember ? <small>{row.relationship}</small> : row.email && <small>{row.email}</small>}
-      </li>)}
-    </ul>}
-    {searching && term && !expanded && <small role="status">{familyMember ? "No matching family members." : "No matching client accounts."}</small>}
-    {current && <small role="status">{familyMember ? "Selected member" : "Selected account"}: {current.name} &middot; {current.id}</small>}
+    {expanded && <div className={all ? "portal-account-filter-menu" : undefined}>
+      <ul className="portal-account-results portal-account-dropdown" id={listId}
+        role="listbox" aria-label={familyMember ? "Matching family members" : "Matching client accounts"}>
+        {options.map((row, index) => <li className="portal-account-result" key={row.id} id={listId + '-option-' + index}
+          role="option" aria-selected={active === index} onMouseDown={(event) => event.preventDefault()} onClick={() => choose(row)}>
+          <span>{row.name}{row.id !== '' && <> &middot; {row.id}</>}</span>
+          {familyMember ? <small>{row.relationship}</small> : row.email && <small>{row.email}</small>}
+        </li>)}
+      </ul>
+      {all && term && !matching.length && <p className="portal-empty" role="status">No matching client accounts.</p>}
+    </div>}
+    {!all && searching && term && !expanded && <small role="status">{familyMember ? "No matching family members." : "No matching client accounts."}</small>}
+    {!all && current && <small role="status">{familyMember ? "Selected member" : "Selected account"}: {current.name} &middot; {current.id}</small>}
   </div>;
 }
 
 export function AccountPicker({ accounts, selected, setSelected, label = 'Select client account', all = false, autoSelectSingle = false, inlineOptions = false, searchInsideDropdown = false }) {
-  const dropdownListId = useId();
   const [query, setQuery] = useState('');
-  const [dropdownQuery, setDropdownQuery] = useState('');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef(null);
-  const dropdownInputRef = useRef(null);
   const normalizedQuery = query.trim().toLowerCase();
   const matching = accounts.filter((row) => accountMatches(row, normalizedQuery));
-  const normalizedDropdownQuery = dropdownQuery.trim();
-  const dropdownMatching = accounts.filter((row) => accountMatches(row, normalizedDropdownQuery));
   const current = accounts.find((row) => String(row.id) === String(selected));
   const visibleAccounts = current && !matching.some((row) => row.id === current.id) ? [current, ...matching] : matching;
   const emptyChoice = normalizedQuery && !matching.length ? 'No matching accounts' : all ? 'All Clients' : 'Choose a client account';
@@ -104,52 +110,8 @@ export function AccountPicker({ accounts, selected, setSelected, label = 'Select
   const searchFeedback = normalizedQuery && (matching.length === 0 ? 'No matching client accounts.'
     : matching.length === 1 ? autoSelectSingle ? matching[0].name + ' selected.' : '1 matching account. Choose it from the list.'
       : `${matching.length} matching accounts. Choose one from the list.`);
-  useEffect(() => {
-    if (!dropdownOpen) return undefined;
-    dropdownInputRef.current?.focus();
-    const closeOutside = (event) => {
-      if (!dropdownRef.current?.contains(event.target)) setDropdownOpen(false);
-    };
-    document.addEventListener('mousedown', closeOutside);
-    return () => document.removeEventListener('mousedown', closeOutside);
-  }, [dropdownOpen]);
-
   if (searchInsideDropdown) {
-    const selectedLabel = current ? current.name + ' · ' + current.id : all ? 'All Clients' : 'Choose a client account';
-    const choose = (value) => {
-      setSelected(String(value));
-      setDropdownQuery('');
-      setDropdownOpen(false);
-    };
-    return <div className="portal-account-picker portal-account-picker--search-dropdown" ref={dropdownRef}>
-      <div className="portal-field">
-        <span>{label}</span>
-        <button type="button" className="portal-account-trigger" aria-haspopup="listbox" aria-expanded={dropdownOpen}
-          aria-controls={dropdownOpen ? dropdownListId : undefined}
-          onClick={() => { setDropdownQuery(''); setDropdownOpen((open) => !open); }}>
-          <span>{selectedLabel}</span><ChevronDown size={16} aria-hidden="true" />
-        </button>
-      </div>
-      {dropdownOpen && <div className="portal-account-popover">
-        <span className="portal-search-input"><Search size={16} aria-hidden="true" />
-          <input ref={dropdownInputRef} type="search" aria-label="Search clients" placeholder="Search by name, email, or ID"
-            value={dropdownQuery} onChange={(event) => setDropdownQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Escape') setDropdownOpen(false); }} />
-        </span>
-        <ul id={dropdownListId} className="portal-account-results portal-account-dropdown" role="listbox" aria-label="Client accounts">
-          {all && <li><button type="button" role="option" aria-selected={!selected} className="portal-account-result"
-            onClick={() => choose('')}><span>All Clients</span></button></li>}
-          {dropdownMatching.map((row) => <li key={row.id}>
-            <button type="button" role="option" aria-selected={String(selected) === String(row.id)}
-              className="portal-account-result" onClick={() => choose(row.id)}>
-              <span>{row.name} · {row.id}</span>{row.email && <small>{row.email}</small>}
-            </button>
-          </li>)}
-          {!all && !dropdownMatching.length && <li className="portal-empty">No matching client accounts.</li>}
-          {all && normalizedDropdownQuery && !dropdownMatching.length && <li className="portal-empty">No matching client accounts.</li>}
-        </ul>
-      </div>}
-    </div>;
+    return <SearchAccountPicker accounts={accounts} selected={selected} setSelected={setSelected} label={label} all={all} />;
   }
   const searchField = <Field label="Search clients"><span className="portal-account-search">
     <span className="portal-search-input"><Search size={16} aria-hidden="true" />

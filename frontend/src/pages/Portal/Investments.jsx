@@ -1,6 +1,10 @@
-import { useState } from 'react';
-import { Badge, Bars, Donut, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { portalRequest } from './api.js';
+import { Badge, Bars, Donut, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
 import { Details } from './Portfolio.jsx';
+import { FundPage, isMutualFund } from './FundPage.jsx';
+import { GoalTrendChart, goalPoints } from './GoalChart.jsx';
 import { add, dateLabel, detailEntries, memberName, money, options } from './data.js';
 import { InvestmentValue, valuationEntries } from './ValuationView.jsx';
 import { currentAmount, currentTotal, portfolioKpiValue, portfolioValueLabel, valuationMoney } from './valuation.js';
@@ -11,21 +15,20 @@ function investmentSource(row) {
 
 export function InvestmentTable({ rows, account, showOwner, listing, owner, onView, onEdit, onDelete }) {
   return <><Table headings={['Investment', ...(showOwner ? ['Owner'] : []), 'Category', 'Invested',
-    ...(listing ? ['Current Value', 'Difference', 'Investment Date']
-      : ['Statement value', 'Calculated value', 'Change from statement']),
-    'Maturity', 'Source', 'Actions']} empty="No investments found."
+    'Statement NAV / Value', 'Latest NAV / Value',
+    ...(listing ? ['Difference', 'Investment Date'] : ['Change from statement']),
+    'Maturity', 'Actions']} empty="No investments found."
     keepHeadings={listing} scrollLabel={listing ? 'Investment listing' : undefined}
+    onRowClick={(id) => onView(rows.find((row) => row.id === id))}
     rows={rows.map((row) => [row.id, [
       <><strong>{row.data.name}</strong><small>{row.data.institution}</small></>,
       ...(showOwner ? [owner?.(row) || memberName(account, row.member)] : []), row.category_name,
       money(row.data.invested),
-      ...(listing ? [<InvestmentValue row={row} />, valuationMoney(row.valuation?.invested_difference), dateLabel(row.data.investment_date)] : [
-        <>{valuationMoney(row.valuation?.statement_value)}{row.valuation?.statement_date && <small>{dateLabel(row.valuation.statement_date)}</small>}</>,
-        <>{valuationMoney(row.valuation?.current_value)}{row.valuation?.valuation_date && <small>{dateLabel(row.valuation.valuation_date)}</small>}</>,
-        valuationMoney(row.valuation?.comparison),
-      ]),
+      <InvestmentValue row={row} basis="statement" />,
+      <InvestmentValue row={row} basis="latest" />,
+      ...(listing ? [valuationMoney(row.valuation?.invested_difference), dateLabel(row.data.investment_date)]
+        : [valuationMoney(row.valuation?.comparison)]),
       dateLabel(row.valuation?.maturity?.date ?? row.data.maturity_date),
-      <>{row.valuation?.rate_source?.name ?? investmentSource(row)}<small>{row.valuation?.method}</small></>,
       <div className="portal-actions"><button onClick={() => onView(row)}>View</button>
         {onEdit && <button onClick={() => onEdit(row)}>Edit</button>}
         {onDelete && <button className="portal-danger" onClick={() => onDelete(row)}>Delete</button>}</div>,
@@ -33,7 +36,7 @@ export function InvestmentTable({ rows, account, showOwner, listing, owner, onVi
   </>;
 }
 
-export function InvestmentDetail({ row, account, onClose }) {
+export function InvestmentDetail({ row, account, onClose, onUpload }) {
   const currentValuation = currentAmount(row);
   const statementValue = row.valuation?.statement_value ?? row.data.value;
   const displayValue = currentValuation ?? statementValue ?? '0.00';
@@ -76,6 +79,9 @@ export function InvestmentDetail({ row, account, onClose }) {
     {valuationDetails.length > 0 && <><h3>Valuation</h3><Details entries={valuationDetails} /></>}
     {categoryDetails.length > 0 && <><h3>Category Details</h3><Details entries={categoryDetails} /></>}
     {row.document_name && <><h3>Document</h3><p>{row.document_name}</p></>}
+    {row.category_name === 'Mutual Funds' && onUpload && <div className="portal-actions">
+      <button type="button" onClick={() => onUpload(row)}>Upload CAS PDF</button>
+    </div>}
   </div></Modal>;
 }
 
@@ -175,10 +181,13 @@ function filterInvestments(rows, filters) {
   return results;
 }
 
-export function InvestmentManagement({ rows, categories, account, onEdit, onUpload, onDelete, summary }) {
+export function InvestmentManagement({ rows, categories, account, onEdit, onUpload, onUploadInvestment, onDelete, summary,
+  prefix = '', canEditTransactions = false, goals = [], onOpenGoal }) {
   const [filters, setFilters] = useState(listingDefaults);
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState(null);
+  const [fundId, setFundId] = useState(null);
+  const fund = rows.find((row) => row.id === fundId);
   const size = 8;
   const matched = filterInvestments(rows, filters);
   const currentPage = Math.min(page, Math.max(1, Math.ceil(matched.length / size)));
@@ -189,6 +198,16 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
     setFilters({ ...filters, [key]: event.target.value });
     setPage(1);
   } });
+  const detailModal = detail && <InvestmentDetail row={detail} account={account} onClose={() => setDetail(null)}
+    onUpload={onUploadInvestment ? (row) => { setDetail(null); onUploadInvestment(row); } : undefined} />;
+  if (fund) {
+    return <>
+      <FundPage row={fund} account={account} prefix={prefix} canEdit={canEditTransactions} label="Investment Management"
+        backLabel="Back to investments" onBack={() => setFundId(null)} onUpload={onUploadInvestment} onDetails={setDetail}
+        goalName={goals.find((goal) => goal.id === fund.assigned_goal)?.data.name} onOpenGoal={onOpenGoal} />
+      {detailModal}
+    </>;
+  }
   return <>
     <Heading label="Client Portal" title="Investment Management" description="Manage investment records and statement imports.">
       {onEdit && <button className="portal-primary" onClick={() => onEdit(null)}>＋ Add Investment</button>}
@@ -209,17 +228,157 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
         <button onClick={() => { setFilters(listingDefaults); setPage(1); }}>Clear filters</button>
       </div>
       <InvestmentTable rows={matched.slice((currentPage - 1) * size, currentPage * size)} account={account}
-        showOwner={account.role === 'family'} listing onView={setDetail} onEdit={onEdit} onDelete={onDelete} />
+        showOwner={account.role === 'family'} listing onEdit={onEdit} onDelete={onDelete}
+        onView={(row) => isMutualFund(row) ? setFundId(row.id) : setDetail(row)} />
       <Pager page={currentPage} setPage={setPage} total={matched.length} size={size}
         showSinglePage itemLabel="investments" />
     </Panel>
-    {detail && <InvestmentDetail row={detail} account={account} onClose={() => setDetail(null)} />}
+    {detailModal}
   </>;
 }
 
-export function GoalsPage({ goals, investments, account, onEdit, onDelete, onUnassign, label = 'Client Portal', owner, summary, children }) {
-  const [detailId, setDetailId] = useState(null);
-  const detail = goals.find((goal) => goal.id === detailId);
+const monthLabel = new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function GoalDetails({ goal, investments, account, path, prefix, canEditTransactions, onEdit, onUnassign, onAssigned,
+  onUploadInvestment, label }) {
+  const [assigning, setAssigning] = useState(false);
+  const [selected, setSelected] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [history, setHistory] = useState(null);
+  const [historyError, setHistoryError] = useState('');
+  const [version, setVersion] = useState(0);
+  const [investmentId, setInvestmentId] = useState(null);
+  const [fundId, setFundId] = useState(null);
+  const assigned = allocations(goal, investments);
+  const available = investments.filter((row) => (
+    row.account === goal.account && row.member === goal.member && row.assigned_goal == null
+  ));
+  const investment = assigned.find((row) => row.id === investmentId);
+  const fund = assigned.find((row) => row.id === fundId);
+  const assignmentKey = goal.investments.join(',');
+  const historyVersion = assigned.map((row) => row.updated_at).join(',');
+
+  useEffect(() => {
+    let active = true;
+    setHistoryError('');
+    portalRequest(path).then((result) => {
+      if (active) setHistory(result);
+    }).catch((failure) => {
+      if (active) setHistoryError(failure.message);
+    });
+    return () => { active = false; };
+  }, [path, assignmentKey, historyVersion, version]);
+
+  async function assign(event) {
+    event.preventDefault();
+    if (!selected.length || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await portalRequest(path, { method: 'POST', data: { investments: selected } });
+      setAssigning(false);
+      setSelected([]);
+      setVersion((value) => value + 1);
+      onAssigned();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const points = goalPoints(history, assigned);
+  const pointFor = (month) => points.find((point) => point.month === month);
+  const detailModal = investment && <InvestmentDetail row={investment} account={account} onClose={() => setInvestmentId(null)}
+    onUpload={onUploadInvestment ? (row) => { setInvestmentId(null); onUploadInvestment(row); } : undefined} />;
+  if (fund) {
+    return <>
+      <FundPage row={fund} account={account} prefix={prefix} canEdit={canEditTransactions} label={label}
+        backLabel={'Back to ' + goal.data.name} goalName={goal.data.name} onBack={() => setFundId(null)}
+        onUpload={onUploadInvestment} onDetails={(row) => setInvestmentId(row.id)} />
+      {detailModal}
+    </>;
+  }
+  return <>
+    <Heading label={label} title={goal.data.name} description={goal.category_name}>
+      <Link className="portal-button" to="?">Back to financial goals</Link>
+      {onEdit && <button type="button" onClick={() => onEdit(goal)}>Edit goal</button>}
+    </Heading>
+    <Panel>
+      <Details entries={[
+        ['Status', goal.data.status], ['Target amount', money(goal.data.target)],
+        ['Target date', dateLabel(goal.data.target_date)], ['Notes', goal.data.notes],
+      ]} />
+    </Panel>
+    <Panel title="Assigned Investments" action={onAssigned && <button type="button" className="portal-primary"
+      onClick={() => { setError(''); setSelected([]); setAssigning(true); }}>Assign investment</button>}>
+      <Table headings={['Investment', 'Category', 'Statement NAV / Value', 'Latest NAV / Value', 'Actions']}
+        scrollLabel="Assigned investments"
+        onRowClick={(id) => (isMutualFund(assigned.find((row) => row.id === id)) ? setFundId : setInvestmentId)(id)}
+        rows={assigned.map((row) => [row.id, [
+          row.data.name, row.category_name, <InvestmentValue row={row} basis="statement" />,
+          <InvestmentValue row={row} basis="latest" />,
+          <div className="portal-actions">
+            <button type="button" onClick={() => (isMutualFund(row) ? setFundId : setInvestmentId)(row.id)}>View</button>
+            {onUnassign && <button type="button" onClick={async () => {
+              await onUnassign(goal, row);
+              setVersion((value) => value + 1);
+            }}>Unassign</button>}
+          </div>,
+        ]])} empty="No investments assigned." />
+    </Panel>
+    <Panel title="Monthly History">
+      <ErrorText message={historyError} />
+      {!history && !historyError && <p role="status">Loading monthly history…</p>}
+      {history?.length > 0 && <GoalTrendChart points={points} />}
+      {history?.length > 0 && <p className="portal-muted">Progress is measured against the current goal target.</p>}
+      {history && <Table headings={['Month', 'Recorded invested amount', 'Month-end value', 'Progress']}
+        scrollLabel="Goal monthly history" empty="No monthly history is available yet."
+        rows={history.map((row) => {
+          const point = pointFor(row.month);
+          return [row.month, [
+            monthLabel.format(new Date(row.month)), valuationMoney(row.invested),
+            <>{point?.value == null ? 'Unavailable' : money(point.value)}
+              {row.missing_count > 0 && <small>{row.missing_count} of {row.investment_count} statement values missing</small>}
+              {point?.live && <small>Latest AMFI NAV</small>}
+              {point?.carried && <small>{row.carried_count} of {row.investment_count} from an earlier statement</small>}</>,
+            point?.value == null ? 'Unavailable' : (point.value / Number(goal.data.target) * 100).toFixed(2) + '%',
+          ]];
+        })} />}
+    </Panel>
+    {detailModal}
+    {assigning && <Modal title="Assign existing investments" onClose={saving ? undefined : () => setAssigning(false)}>
+      <form className="portal-form" onSubmit={assign}>
+        <p>Choose investments for {goal.data.name}. New assignments take effect today.</p>
+        {available.length ? available.map((row) => <label className="portal-check" key={row.id}>
+          <input type="checkbox" checked={selected.includes(row.id)} disabled={saving} onChange={(event) => {
+            setSelected((previous) => event.target.checked ? [...previous, row.id] : previous.filter((id) => id !== row.id));
+          }} />
+          <span>{row.data.name}<small>{row.category_name}</small></span>
+        </label>) : <p className="portal-empty">No unassigned investments for this account owner.</p>}
+        <ErrorText message={error} />
+        <div className="portal-actions">
+          <button type="submit" className="portal-primary" disabled={!selected.length || saving}>{saving ? 'Assigning…' : 'Save assignment'}</button>
+          <button type="button" disabled={saving} onClick={() => setAssigning(false)}>Cancel</button>
+        </div>
+      </form>
+    </Modal>}
+  </>;
+}
+
+export function GoalsPage({ goals, investments, account, accountFor, accountScoped = false, onEdit, onDelete, onUnassign,
+  onAssigned, onUploadInvestment, canEditTransactions = false, label = 'Client Portal', owner, summary, children }) {
+  const [params] = useSearchParams();
+  const detailId = params.get('goal');
+  const detail = goals.find((goal) => String(goal.id) === detailId);
+  if (detail) {
+    const prefix = accountScoped ? 'accounts/' + detail.account + '/' : '';
+    return <GoalDetails key={detail.id} goal={detail} investments={investments} account={accountFor?.(detail) ?? account}
+      path={prefix + 'records/goal/' + detail.id + '/investments/'} prefix={prefix} label={label}
+      canEditTransactions={canEditTransactions}
+      onEdit={onEdit} onUnassign={onUnassign} onAssigned={onAssigned} onUploadInvestment={onUploadInvestment} />;
+  }
   const totals = goals.map((goal) => {
     const assigned = allocations(goal, investments);
     const allocationSummary = summary?.goal_allocations?.[goal.id];
@@ -262,22 +421,10 @@ export function GoalsPage({ goals, investments, account, onEdit, onDelete, onUna
         {owner ? <small>{owner(goal)}</small> : goal.member && <small>{memberName(account, goal.member)}</small>}
         <p>{portfolioValueLabel(allocationSummary, goalInvestments)} of {money(goal.data.target)}
           {percent != null && ' · ' + percent + '%'}</p><p>Target date {dateLabel(goal.data.target_date)}</p>
-        <div className="portal-actions"><button type="button" className="portal-primary portal-goal-card-view" onClick={() => setDetailId(goal.id)}>View Details</button>
+        <div className="portal-actions"><Link className="portal-button portal-primary portal-goal-card-view" to={{ search: '?goal=' + goal.id }}>View Details</Link>
           {onEdit && <button onClick={() => onEdit(goal)}>Assign / Edit</button>}
           {onDelete && <button className="portal-danger" onClick={() => onDelete(goal)}>Delete</button>}</div>
       </article>)}</div>
     </Panel>
-    {detail && <Modal title={detail.data.name} onClose={() => setDetailId(null)}><div className="portal-form">
-      <Details entries={[
-        ['Category', detail.category_name], ['Status', detail.data.status], ['Target amount', money(detail.data.target)],
-        ['Target date', dateLabel(detail.data.target_date)], ['Notes', detail.data.notes],
-      ]} />
-      <h3>Assigned Investments</h3>
-      <Table headings={['Investment', 'Current / statement value', ...(onUnassign ? ['Action'] : [])]}
-        rows={allocations(detail, investments).map((row) => [row.id, [row.data.name,
-          row.valuation?.display_value == null ? 'No value recorded' : valuationMoney(row.valuation.display_value),
-          ...(onUnassign ? [<button onClick={() => onUnassign(detail, row)}>Unassign</button>] : []),
-        ]])} empty="No investments assigned." />
-    </div></Modal>}
   </>;
 }

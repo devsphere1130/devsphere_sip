@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Calculator, Car, ChevronDown, FileText, Heart, HeartPulse, LayoutDashboard, LogOut, Shield, Target,
+import { Car, ChevronDown, FileText, Heart, HeartPulse, LayoutDashboard, LogOut, Shield, Target,
   TrendingUp, UsersRound, Wallet } from 'lucide-react';
 import logo from '../../assets/images/logo-small.png';
 import { getAccessToken, logout as logoutAdvisor } from '../../services/authService.js';
@@ -30,8 +30,7 @@ function Sidebar({ account, base, page, nav, open, onClose, onLogout }) {
   const topLevel = nav.filter(([id]) => id === 'dashboard');
   const sections = [
     ['accounts', 'Accounts', UsersRound, nav.filter(([id]) => id === 'members')],
-    ['portfolios', 'Portfolios', Wallet, nav.filter(([id]) => !['dashboard', 'members', 'reports'].includes(id))],
-    ['tools', 'Tools', Calculator, nav.filter(([id]) => id === 'reports')],
+    ['portfolios', 'Portfolios', Wallet, nav.filter(([id]) => !['dashboard', 'members'].includes(id))],
   ];
 
   function navItem([id, label, , children]) {
@@ -60,7 +59,7 @@ function Sidebar({ account, base, page, nav, open, onClose, onLogout }) {
   }
 
   return <aside id="portal-sidebar" className={'portal-sidebar' + (open ? ' is-open' : '')}>
-    <div className="portal-brand"><img src={logo} alt="" /><div><strong>MNS</strong><small>FINANCIAL SERVICES</small><em>Fund Analyser</em></div></div>
+    <div className="portal-brand"><img src={logo} alt="" /><div><strong>MNS</strong><small>FINANCIAL SERVICES</small></div></div>
     <div className="portal-kicker">My Portfolio</div>
     <nav aria-label="Portal navigation">
       {topLevel.map(navItem)}
@@ -104,6 +103,7 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
   const module = currentPage ? pageModule(currentPage) : '';
   const clientMode = !admin || preview;
   const categoryOptions = clientMode && module === 'investment';
+  const navValuationPage = module === 'investment' || currentPage?.startsWith('investments') ? currentPage : null;
   // The member directory and investment assignment form need the household's records.
   const resourceMember = ['members', 'investment'].includes(module) ? null : member;
   const view = [base, module].join(':');
@@ -141,7 +141,7 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
       }
     }).catch((failure) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [categoryOptions, clientMode, dataKey, view, resourceMember, module, preview, previewId, version]);
+  }, [categoryOptions, clientMode, dataKey, view, resourceMember, module, navValuationPage, preview, previewId, version]);
 
   useEffect(() => {
     if (!mobile) return;

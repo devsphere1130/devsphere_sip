@@ -24,3 +24,18 @@ export async function createCasScanner() {
     close: () => worker.terminate(),
   };
 }
+
+// Keep a small warm pool for the lifetime of the page. Targeted expansion passes can then reuse the loaded WASM
+// runtime and language model instead of paying worker initialisation again. A rejected worker is evicted so the
+// next request can recover cleanly.
+const scannerPool = [];
+
+export function getCasScanner(index = 0) {
+  if (!scannerPool[index]) {
+    scannerPool[index] = createCasScanner().catch((error) => {
+      scannerPool[index] = null;
+      throw error;
+    });
+  }
+  return scannerPool[index];
+}

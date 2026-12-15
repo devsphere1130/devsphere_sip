@@ -1,6 +1,9 @@
 export const VALUATION_STATUSES = ['VERIFIED', 'ESTIMATED', 'STALE', 'NEEDS_REVIEW', 'UNAVAILABLE'];
 const labels = ['Verified', 'Estimated', 'Stale', 'Needs review', 'Unavailable'];
 const rupeeWhole = new Intl.NumberFormat('en-IN');
+const navFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 6 });
+
+export const formatNav = (value) => Number(value) > 0 ? navFormat.format(Number(value)) : 'Pending';
 
 export const valuationLabel = (status) => labels[VALUATION_STATUSES.indexOf(status)] ?? 'Unavailable';
 

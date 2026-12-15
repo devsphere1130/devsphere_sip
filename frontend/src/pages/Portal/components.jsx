@@ -25,7 +25,9 @@ export function Metrics({ items }) {
 
 const tablePageSize = 10;
 
-export function Table({ headings, rows = [], empty = 'No records found.', scrollLabel, keepHeadings = false }) {
+// onRowClick(key) makes a whole row open its record by mouse; buttons and links inside keep their own action, and a
+// button in the row must still offer the same action for keyboard users.
+export function Table({ headings, rows = [], empty = 'No records found.', scrollLabel, keepHeadings = false, onRowClick }) {
   const [page, setPage] = useState(1);
   const pages = Math.max(1, Math.ceil(rows.length / tablePageSize));
   const currentPage = Math.min(page, pages);
@@ -39,7 +41,10 @@ export function Table({ headings, rows = [], empty = 'No records found.', scroll
       aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}><table>
       <thead><tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
       <tbody>{visibleRows.length
-        ? visibleRows.map(([key, cells]) => <tr key={key}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)
+        ? visibleRows.map(([key, cells]) => <tr key={key} className={onRowClick ? 'portal-row-link' : undefined}
+          onClick={onRowClick ? (event) => {
+            if (!event.target.closest('button, a, input, select, textarea, label')) onRowClick(key);
+          } : undefined}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)
         : <tr><td className="portal-table-empty" colSpan={headings.length}>{empty}</td></tr>}
       </tbody>
     </table></div>

@@ -1,15 +1,24 @@
 import { Badge } from './components.jsx';
-import { dateLabel, money } from './data.js';
-import { valuationLabel, valuationMoney } from './valuation.js';
+import { dateLabel, money, toCalendarDate } from './data.js';
+import { parsePlainNumber } from './financialValues.js';
+import { formatNav, valuationLabel, valuationMoney } from './valuation.js';
 
-export function InvestmentValue({ row: { data, valuation } }) {
-  if (valuation?.current_value != null) {
-    return <>{valuationMoney(valuation.current_value)}
-      {valuation.valuation_date && <small>{dateLabel(valuation.valuation_date)}</small>}</>;
+export function InvestmentValue({ row: { data, valuation, category_name: category }, basis }) {
+  const showLatest = basis === 'latest' || (basis !== 'statement' && valuation?.current_value != null);
+  if (showLatest) {
+    return <>{valuationMoney(valuation?.current_value)}
+      {valuation?.valuation_date && <small>{valuation.inputs?.latest_nav && <>AMFI NAV {formatNav(valuation.inputs.latest_nav)} &middot; </>}
+        {dateLabel(valuation.valuation_date)}</small>}</>;
   }
-  if (valuation?.statement_value == null && data.value == null) return valuationMoney(null);
+  const statementNav = [valuation?.inputs?.statement_nav, data.details?.['Statement NAV']]
+    .map((value) => parsePlainNumber(String(value ?? '').trim()))
+    .find((value) => Number.isFinite(value) && value > 0);
+  const statementDate = valuation?.statement_date ?? toCalendarDate(data.details?.['Statement date']);
+  const mutualFund = category === 'Mutual Funds' || valuation?.product_category === 'Mutual Funds';
+  if (valuation?.statement_value == null && data.value == null && !statementNav && !mutualFund) return valuationMoney(null);
   return <>{valuation?.statement_value == null ? money(data.value) : valuationMoney(valuation.statement_value)}
-    <small>Statement value{valuation?.statement_date && ' · ' + dateLabel(valuation.statement_date)}</small></>;
+    <small>{statementNav ? 'Statement NAV ' + formatNav(statementNav) : mutualFund ? 'Statement NAV not recorded' : 'Statement value'}
+      {statementDate && <> &middot; {dateLabel(statementDate)}</>}</small></>;
 }
 
 export function ValuationStatus({ status }) {
@@ -25,6 +34,7 @@ export function valuationEntries(result) {
   return [
     ['Statement value', valuationMoney(statement_value)], ['Statement date', dateLabel(statement_date)],
     ['Calculated value', valuationMoney(current_value)], ['Valuation date', dateLabel(valuation_date)],
+    ...(result.inputs?.latest_nav ? [['Latest AMFI NAV', formatNav(result.inputs.latest_nav)], ['Statement units', result.inputs.units]] : []),
     ['Change from statement', valuationMoney(comparison)], ['Method', method], ['Rate or price source', rateSource(rate_source ?? undefined)],
     ['Valuation status', <ValuationStatus status={status} />],
     ...(maturity ? [['Contractual maturity as stated', valuationMoney(maturity.stated_value)],

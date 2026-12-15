@@ -65,7 +65,8 @@ export const POLICY_TYPES = ['Life', 'Health', 'Motor', 'ULIP', 'Personal Accide
 export const FREQUENCIES = ['Monthly', 'Quarterly', 'Half-yearly', 'Yearly', 'Single'];
 export const RELATIONSHIPS = ['Head', 'Spouse', 'Son', 'Daughter', 'Parent', 'Sibling', 'Other'];
 export const GOAL_STATUSES = ['Not Started', 'In Progress', 'Completed'];
-export const PDF_LIMIT = 10 * 1024 * 1024;
+export const PDF_LIMIT_MB = 50;
+export const PDF_LIMIT = PDF_LIMIT_MB * 1024 * 1024;
 
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 const dates = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });

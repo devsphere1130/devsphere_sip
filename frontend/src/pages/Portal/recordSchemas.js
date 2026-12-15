@@ -5,10 +5,20 @@
 // Schemas are chosen only by the built-in policy types and system investment category names. A category an
 // admin adds later gets the generic schema: adding a name never creates new fields or calculations.
 
-import { toCalendarDate } from './data.js';
+import { FREQUENCIES, toCalendarDate } from './data.js';
 import { parsePlainNumber } from './financialValues.js';
 
 const PURCHASE_DATE = 'Purchase date';
+
+// The extraction pipeline consumes the same field definitions as the policy form. Keeping these here prevents
+// page targeting and the review form from quietly drifting to different labels or required fields.
+export const POLICY_FORM_FIELDS = [
+  ['name', 'Product / Plan Name', 'text', true], ['number', 'Policy Number', 'text', true],
+  ['insurer', 'Insurer', 'text', true], ['plan_type', 'Policy Type / Subtype'],
+  ['cover', 'Cover / IDV (₹)', 'number', true], ['premium', 'Premium / Payment (₹)', 'number', true],
+  ['frequency', 'Frequency', FREQUENCIES, true], ['renewal', 'Next Premium Due', 'date'],
+  ['maturity_date', 'Maturity / Expiry', 'date'], ['start_date', 'Start date', 'date'],
+];
 
 export const POLICY_DETAILS = {
   Life: ['Policyholder', 'Life assured', 'Nominee details', 'Death benefit (₹)', 'Riders', 'Policy term (years)'],
@@ -138,5 +148,41 @@ export function schemaFor(kind, { policyType = '', categoryName = '' } = {}) {
 }
 
 export const detailNamesFor = (kind, key) => (kind === 'policy' ? POLICY_DETAILS[key] : INVESTMENT_DETAILS[key]) ?? [];
+
+// Field descriptors used to locate PDF pages before OCR. Core labels come directly from the rendered input forms;
+// detail labels come from the same category/type configuration used by those forms. Schema-required fields are
+// marked so an unresolved extraction can expand to another small page batch.
+export function extractionFormFields(kind, { categoryName = '', policyType = '' } = {}) {
+  if (kind === 'holding') {
+    return [
+      ['name', 'Scheme name', true], ['amc', 'AMC name'], ['folio', 'Folio number', true],
+      ['isin', 'ISIN', true], ['units', 'Closing units', true], ['statement_nav', 'Statement NAV'],
+      ['statement_date', 'Statement date'], ['cost', 'Invested amount'], ['market_value', 'Market value'],
+    ].map(([key, label, required = false]) => ({ key, label, required, target: true }));
+  }
+
+  const schema = SCHEMAS[schemaFor(kind, { policyType, categoryName })];
+  const required = new Set(schema.required);
+  const core = kind === 'policy'
+    ? [['policy_type', 'Policy Category', 'text', true], ...POLICY_FORM_FIELDS]
+    : investmentFields(categoryName);
+  const fields = core.map(([key, label, , mandatory = false]) => ({
+    key, label, required: mandatory || required.has(key), target: true,
+  }));
+  const detailKind = kind === 'policy' ? policyType : categoryName;
+  for (const label of detailNamesFor(kind, detailKind)) {
+    const key = `details.${label}`;
+    fields.push({ key, label, required: required.has(key), target: true });
+  }
+
+  // Mutual-fund imports need these values even though the generic investment form stores them as details.
+  if (kind === 'investment' && categoryName === 'Mutual Funds') {
+    for (const key of ['reference', 'details.ISIN', 'details.Units']) {
+      const field = fields.find((item) => item.key === key);
+      if (field) field.required = true;
+    }
+  }
+  return fields;
+}
 
 export const isPolicyStatusDetail = (name) => /^policy status(?: on document)?$/i.test(name.trim());
