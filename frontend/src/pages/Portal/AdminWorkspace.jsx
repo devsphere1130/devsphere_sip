@@ -144,7 +144,6 @@ function MemberEditor({ account, member, onClose, onSaved }) {
 }
 
 const statusBadge = (row) => <Badge tone={row.active ? 'green' : 'red'}>{row.active ? 'Active' : 'Disabled'}</Badge>;
-const preview = (row, label) => <Link className="portal-button" to={ADMIN_PATH + '/preview/' + row.id}>{label}</Link>;
 const prefixFor = (row) => 'accounts/' + row.id + '/';
 
 const documentPages = { holding: 'funds', policy: 'policies', investment: 'investments' };
@@ -212,7 +211,7 @@ function AdminDashboard({ accounts, workspace, onAdd, onPermissions, openDocumen
       <><strong>{ownFundValue}</strong><small>{quantity(ownFundCount, 'scheme')}</small></>,
       <><strong>{quantity(ownPolicies.length, 'policy', 'policies')}</strong><small>{money(add(ownPolicies, annualPremium))} annual premium</small></>,
       quantity(moduleCount(row.permissions), 'module'), statusBadge(row),
-      <div className="portal-actions"><button onClick={() => onPermissions(row)}>Permissions</button>{preview(row, 'Preview')}</div>,
+      <div className="portal-actions"><button onClick={() => onPermissions(row)}>Permissions</button></div>,
     ]];
   });
 
@@ -337,7 +336,6 @@ function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions
           <button onClick={() => open(row, row.role)}>{family ? 'Edit Family Login' : 'Edit / Credentials'}</button>
           <button onClick={() => onPermissions(row)}>Permissions</button>
           <button onClick={() => toggle(row)}>{row.active ? 'Disable' : 'Enable'}</button>
-          {family && preview(row, 'Preview')}
         </div>
       </article>;
     })}</div>
@@ -367,7 +365,7 @@ function PermissionEditor({ account, reload }) {
   return <Panel title={'Visible Modules for ' + account.name}>
     <form className="portal-form" onSubmit={save}><Permissions values={permissions} onChange={setPermissions} />
       <ErrorText message={error} />{notice && <p role="status">{notice}</p>}
-      <div className="portal-actions"><button className="portal-primary" disabled={busy}>Save Permissions</button>{preview(account, 'Preview Client View')}</div>
+      <div className="portal-actions"><button className="portal-primary" disabled={busy}>Save Permissions</button></div>
     </form>
   </Panel>;
 }
@@ -438,10 +436,10 @@ function FamilyDetail({ account, workspace, edit, onMember, onUpload, go }) {
     <Heading label="Family Accounts" title={account.name} description="Manage member profiles and inspect household records.">
       <button onClick={() => go('families')}>← All Families</button>
     </Heading>
-    <div className="portal-hero"><div><Badge tone="gold">Family account · {account.id}</Badge><h2>{account.name}</h2>
+    <div className="portal-hero"><div><div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}><h2>{account.name}</h2><Badge tone="gold">Family account</Badge></div>
       <p>{account.members.length} members · {account.username} · {account.email}</p></div>
       <div className="portal-actions"><button className="portal-gold" onClick={() => onMember(null)}>＋ Add Family Member</button>
-        <button onClick={edit}>Edit Family Login</button>{preview(account, 'Preview Family Portal')}</div>
+        <button onClick={edit}>Edit Family Login</button></div>
     </div>
     <Metrics items={[
       ['Family Members', account.members.length], ['MF Estimated Value', mutualFundSummaryLabel(fundSummary, allFunds.length, Boolean(fundLookup))],
