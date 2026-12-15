@@ -19,9 +19,15 @@ export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled,
       const change = valuation ? valuation.comparison : hasUnits ? holdingChange(row) : null;
       const tone = change > 0 ? 'portal-holding-gain' : change < 0 ? 'portal-holding-loss' : '';
       const navChange = change == null ? null : ((row.data.latest_nav - row.data.statement_nav) / row.data.statement_nav * 100);
-      const edit = (key, label, props = {}) => <input {...props} aria-label={label + ' for holding ' + (index + 1)}
-        value={row.data[key] ?? ''} disabled={disabled}
+      const edit = (key, label, props = {}) => {
+        const proof = row.data.evidence?.[key];
+        const uncertain = (key === 'name' || key === 'units') && (row.data[key] == null || row.data[key] === '')
+          || proof?.embedded_check === 'conflict' || (proof?.ocr_confidence != null && proof.ocr_confidence < 60);
+        return <input {...props} aria-label={label + ' for holding ' + (index + 1)} aria-invalid={uncertain || undefined}
+          className={uncertain ? 'portal-extracted-field--uncertain' : undefined}
+          value={row.data[key] ?? ''} disabled={disabled}
         onChange={(event) => onFieldChange(index, key, event.target.value)} />;
+      };
       return [row.id, [
         ...(ownerFor ? [ownerFor(row)] : family ? [memberName(account, row.member)] : []),
         onFieldChange ? <div className="portal-ocr-scheme">
@@ -43,7 +49,9 @@ export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled,
         <span className={tone}>{change > 0 ? '+' : ''}{valuation ? valuationMoney(change) : money(change)}</span>,
         row.data.nav_date ? <>{dateLabel(row.data.nav_date)}{row.data.latest_nav_source && <small>{row.data.latest_nav_source}</small>}</> : 'Pending',
         <>{valuation ? <ValuationStatus status={valuation.status} />
-          : <Badge tone="gold">{onFieldChange ? 'Review OCR' : 'CAS extracted'}</Badge>}<small>{row.document_name}</small></>,
+          : <Badge tone="gold">{onFieldChange ? 'Review OCR' : 'CAS extracted'}</Badge>}<small>{row.document_name}</small>
+          {(row.data.source_pages?.length || row.data.source_page) && <small>PDF page{row.data.source_pages?.length > 1 ? 's' : ''}{' '}
+            {(row.data.source_pages ?? [row.data.source_page]).join(', ')}</small>}</>,
       ]];
     })} empty={emptyMessage || 'No mutual fund records imported.'} /></div>;
 }

@@ -30,7 +30,7 @@ export function buildExtractionMeta({ suggestion, pagesTotal, pagesRead, pagesOc
     record_count: rowCount,
     status,
     validation_errors: errors.slice(0, 50),
-    warnings: allWarnings.slice(0, 50),
+    warnings: allWarnings.slice(0, 50).map((text) => String(text).slice(0, 500)),
     quality: quality?.counts ?? {},
     source_evidence: sourceEvidence,
   };

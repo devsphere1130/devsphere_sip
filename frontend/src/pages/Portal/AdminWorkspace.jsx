@@ -463,6 +463,20 @@ function FamilyDetail({ account, workspace, edit, onMember, onUpload, go }) {
   </>;
 }
 
+function OwnerChooser({ accounts, label, what, onChoose }) {
+  const [id, setId] = useState('');
+  const owner = accounts.find((row) => String(row.id) === String(id));
+  return <>
+    <p>Choose the client account for this {what}. Search by client name, email, or ID.</p>
+    <AccountPicker accounts={accounts} selected={id} setSelected={setId} autoSelectSingle inlineOptions />
+    <div className="portal-actions">
+      <button type="button" className="portal-primary" disabled={!owner} onClick={() => onChoose(owner)}>
+        Continue to {label}
+      </button>
+    </div>
+  </>;
+}
+
 const portfolioActions = {
   manual: { title: 'Choose account for manual entry', label: 'Add Manually', kind: 'investment', type: 'record' },
   upload: { title: 'Choose account for statement upload', label: 'Upload Statement PDF', kind: 'investment', type: 'upload' },
@@ -694,7 +708,7 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     case 'insurance-health':
     case 'insurance-general':
       content = <PolicyPage key={page + selected} page={page} rows={recordsOf(records, 'policy')} account={account} admin
-          onEdit={onPolicy} onDelete={deletePolicy} onUpload={account ? () => openUpload('policy') : undefined}
+          onEdit={onPolicy} onDelete={deletePolicy} onUpload={() => account ? openUpload('policy') : setModal({ kind: 'policy', type: 'upload' })}
           nameFor={ownerName} go={go} reload={reload}>
         <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all searchInsideDropdown /></Panel>
       </PolicyPage>;
@@ -727,7 +741,13 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     {modal?.type === 'account' && <AccountEditor account={modal.account} role={modal.role} onClose={() => setModal(null)}
       onSaved={(row) => { onSaved(); if (!modal.account && row.role === 'family') goAccount(row, 'family-detail'); }} />}
     {modal?.type === 'member' && <MemberEditor account={modal.account} member={modal.member} onClose={() => setModal(null)} onSaved={onSaved} />}
-    {modal?.type === 'upload' && <UploadForm kind={modal.kind} initialMember={modal.member} initialCategory={modal.category} account={modal.account}
+    {modal?.type === 'upload' && !modal.account && <Modal title="Choose account for policy upload" onClose={() => setModal(null)}>
+      <div className="portal-form">{accounts.length
+        ? <OwnerChooser accounts={accounts} label="Upload Policy PDF" what="policy upload"
+          onChoose={(owner) => { setSelected(String(owner.id)); setModal({ ...modal, account: owner }); }} />
+        : <p>Create a client account before uploading a policy.</p>}</div>
+    </Modal>}
+    {modal?.type === 'upload' && modal.account && <UploadForm kind={modal.kind} initialMember={modal.member} initialCategory={modal.category} account={modal.account}
       categories={categories} prefix={prefixFor(modal.account)} onClose={() => setModal(null)} onSaved={onSaved} />}
     {modal?.type === 'record' && (modal.account ? <RecordForm kind={modal.kind} row={modal.row} account={modal.account}
       policyPage={modal.policyPage} categories={categories}
@@ -736,10 +756,8 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       onClose={() => setModal(null)} onSaved={onSaved} />
       : <Modal title={modal.kind === 'goal' ? 'Financial Goal' : 'Add Insurance Policy'} onClose={() => setModal(null)}><div className="portal-form">
         {modal.row || !accounts.length ? <p>{modal.row ? 'The record account could not be found.' : 'Create a client account before adding a policy.'}</p>
-          : <AccountPicker accounts={accounts} selected="" setSelected={(id) => {
-            const owner = byId(id);
-            if (owner) setModal({ ...modal, account: owner });
-          }} />}
+          : <OwnerChooser accounts={accounts} label="Add Policy" what="policy"
+            onChoose={(owner) => setModal({ ...modal, account: owner })} />}
       </div></Modal>)}
   </>;
 }

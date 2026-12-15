@@ -147,7 +147,7 @@ SIMPLE_JWT = {
 DOCUMENT_STORAGE_BACKEND = os.getenv('DOCUMENT_STORAGE_BACKEND', '').strip().lower()
 DOCUMENT_STORAGE_DIR = os.getenv('DOCUMENT_STORAGE_DIR', '')
 DOCUMENT_ENCRYPTION_KEY = os.getenv('DOCUMENT_ENCRYPTION_KEY', '')
-DOCUMENT_MAX_BYTES = int(os.getenv('DOCUMENT_MAX_BYTES', str(10 * 1024 * 1024)))
+DOCUMENT_MAX_BYTES = int(os.getenv('DOCUMENT_MAX_BYTES', str(50 * 1024 * 1024)))
 DOCUMENT_MAX_PAGES = int(os.getenv('DOCUMENT_MAX_PAGES', '500'))
 # Must be set explicitly (1-3650 days) to the client's approved period; there is no default and no 'keep forever'.
 DOCUMENT_RETENTION_DAYS = os.getenv('DOCUMENT_RETENTION_DAYS', '').strip()

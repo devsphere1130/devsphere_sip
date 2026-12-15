@@ -345,6 +345,11 @@
 .portal-record-match { padding: 6px 10px; border-radius: 8px; background: var(--p-gold-soft); color: #765217; font-size: 12px; }
 .portal-record-notice { color: var(--p-green); font-weight: 650; }
 .portal-record-details { display: grid; gap: 8px; padding-top: 4px; }
+.portal-extracted-field--uncertain { border-color: var(--p-red) !important; background: #fff7f7 !important; }
+.portal-field-evidence { padding: 7px 9px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-bg); }
+.portal-field-evidence summary { cursor: pointer; font-size: 12px; font-weight: 650; }
+.portal-field-evidence ul, .portal-unresolved-fields ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.portal-unresolved-fields { padding: 8px 10px; border: 1px solid #efb7bd; border-radius: 8px; background: #fff7f7; color: var(--p-red); }
 
 .portal-goal-chart { margin: 0 0 18px; }
 .portal-goal-chart figcaption { font-weight: 650; color: #17243b; margin-bottom: 8px; }

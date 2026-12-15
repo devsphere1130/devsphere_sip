@@ -4,9 +4,9 @@ import { SearchAccountPicker } from './AccountPicker.jsx';
 import { AccountTypeBadge, Badge, ErrorText, Field, Modal, PasswordInput, Select, Table } from './components.jsx';
 import { Details, HoldingTable } from './Portfolio.jsx';
 import { agreesWithSelection } from './documentType.js';
-import { POLICY_DETAILS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues, isPolicyStatusDetail } from './recordSchemas.js';
+import { POLICY_DETAILS, POLICY_FORM_FIELDS, investmentDetailNames, investmentDetailsAfterEdit, investmentFields, investmentValues, isPolicyStatusDetail } from './recordSchemas.js';
 import { valuationFields } from './valuation.js';
-import { FREQUENCIES, GOAL_STATUSES, INSURANCE_PAGES, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup, toCalendarDate } from './data.js';
+import { GOAL_STATUSES, INSURANCE_PAGES, PDF_LIMIT_MB, POLICY_TYPES, annualPremium, fieldValue, isDateDetail, memberName, money, options, policyGroup, toCalendarDate } from './data.js';
 import { InvestmentValue } from './ValuationView.jsx';
 import { successAlert } from './alerts.js';
 
@@ -14,13 +14,7 @@ const purchaseDate = 'Purchase date';
 const minDate = '0001-01-01';
 const maxDate = '9999-12-31';
 
-const policyFields = [
-  ['name', 'Product / Plan Name', 'text', true], ['number', 'Policy Number', 'text', true],
-  ['insurer', 'Insurer', 'text', true], ['plan_type', 'Policy Type / Subtype'],
-  ['cover', 'Cover / IDV (₹)', 'number', true], ['premium', 'Premium / Payment (₹)', 'number', true],
-  ['frequency', 'Frequency', FREQUENCIES, true], ['renewal', 'Next Premium Due', 'date'],
-  ['maturity_date', 'Maturity / Expiry', 'date'], ['start_date', 'Start date', 'date'],
-];
+const policyFields = POLICY_FORM_FIELDS;
 
 const goalFields = [
   ['name', 'Goal Name', 'text', true], ['target', 'Target Amount (₹)', 'number', true],
@@ -39,16 +33,23 @@ const mutualFundIdentity = (data) => ({
 });
 
 // optional: no field is required (an extracted record the user has not ticked must not block the form).
-function DataFields({ fields, values, prefix = '', optional = false }) {
-  return <div className="portal-grid">{fields.map(([key, label, type = 'text', mandatory]) => { const required = mandatory && !optional; return Array.isArray(type)
-    ? <Select key={key} name={prefix + key} label={label} choices={[['', 'Select…'], ...options(type)]}
-      defaultValue={values[key] ?? ''} required={required} />
-    : <Field key={key} name={prefix + key} label={label} defaultValue={values[key] ?? ''} required={required}
-      placeholder={key === 'Statement NAV' ? 'Pending' : undefined}
-      type={type} maxLength={type === 'text' ? 250 : undefined}
-      min={type === 'date' ? minDate : type === 'number' ? (key === 'target' ? '0.01' : 0) : undefined}
-      max={type === 'date' ? maxDate : undefined}
-      step={type === 'number' ? 'any' : undefined} />; })}</div>;
+function DataFields({ fields, values, prefix = '', optional = false, evidence, evidencePrefix = '' }) {
+  return <div className="portal-grid">{fields.map(([key, label, type = 'text', mandatory]) => {
+    const required = mandatory && !optional;
+    const proof = evidence?.[evidencePrefix + key];
+    const uncertain = Boolean(evidence && ((required && (values[key] == null || values[key] === ''))
+      || proof?.embedded_check === 'conflict' || (proof?.ocr_confidence != null && proof.ocr_confidence < 60)));
+    const extractionProps = uncertain ? { className: 'portal-extracted-field--uncertain', 'aria-invalid': true } : {};
+    return Array.isArray(type)
+      ? <Select key={key} name={prefix + key} label={label} choices={[['', 'Select…'], ...options(type)]}
+        defaultValue={values[key] ?? ''} required={required} {...extractionProps} />
+      : <Field key={key} name={prefix + key} label={label} defaultValue={values[key] ?? ''} required={required}
+        placeholder={key === 'Statement NAV' ? 'Pending' : undefined}
+        type={type} maxLength={type === 'text' ? 250 : undefined}
+        min={type === 'date' ? minDate : type === 'number' ? (key === 'target' ? '0.01' : 0) : undefined}
+        max={type === 'date' ? maxDate : undefined}
+        step={type === 'number' ? 'any' : undefined} {...extractionProps} />;
+  })}</div>;
 }
 
 function readFields(form, fields, prefix = '') {
@@ -184,7 +185,7 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
       data.details = Object.fromEntries(Object.entries(data.details).filter(([, value]) => value !== ''));
       if (kind === 'policy') Object.assign(data.details, savedPolicyStatus(details));
     }
-    if (kind === 'investment' && recordData.source_pages) data.source_pages = recordData.source_pages;
+    if (kind === 'investment' && recordData.source_pages) data.source_pages = recordData.source_pages.slice(0, 50);
     if (showLedger) data.ppf_transactions = form.get('ppf_transactions');
     setError('');
     setBusy(true);
@@ -234,18 +235,6 @@ export function RecordForm({ kind, row, account, initialMember, policyPage, cate
   </Modal>;
 }
 
-function ExtractionWarnings({ draft, kind, categoryName }) {
-  const { suggestion, validation } = draft;
-  const mismatch = suggestion && agreesWithSelection(suggestion, kind, categoryName) === false;
-  const findings = [...(validation?.errors ?? []), ...(validation?.warnings ?? [])];
-  if (!mismatch && !findings.length) return null;
-  return <div className="portal-extraction-notes">
-    {mismatch && <small>Check that the PDF matches the upload type you selected.</small>}
-    {findings.length > 0 && <details><summary>{findings.length} check{findings.length === 1 ? '' : 's'} to review</summary>
-      <ul>{findings.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
-  </div>;
-}
-
 function RecordReview({ index, values, fields, kind, categoryName, done, busy, match, approved, onApprove, fieldsOnly = false }) {
   const needsReview = values.status === 'NEEDS_REVIEW';
   const formValues = kind === 'investment' ? investmentValues(categoryName, values) : values;
@@ -254,14 +243,13 @@ function RecordReview({ index, values, fields, kind, categoryName, done, busy, m
   return <fieldset className="portal-record-review" disabled={done || busy}>
     <legend>{index + 1}. {values.name || values.number || values.reference || 'Review record'}</legend>
     {!fieldsOnly && <>
-      {done ? <div><Badge tone="green">Imported</Badge></div>
-        : needsReview && <div><Badge tone="red">Needs review</Badge></div>}
-      {needsReview && values.issues?.length > 0 && <ul className="portal-record-issues">{values.issues.map((issue, item) => <li key={item}>{issue}</li>)}</ul>}
+      {done && <div><Badge tone="green">Imported</Badge></div>}
       {match && <p className="portal-record-match">Already in the portfolio as {match.data.name}. Importing updates that record; its earlier values are kept in its history.</p>}
     </>}
-    <DataFields fields={formFields} values={formValues} prefix={index + ':'} optional={!approved} />
+    <DataFields fields={formFields} values={formValues} prefix={index + ':'} optional={!approved} evidence={values.evidence} />
     {detailFields.length > 0 && <div className="portal-record-details">{!fieldsOnly && <strong>Category-specific details</strong>}
-      <DataFields fields={detailFields} values={formValues.details ?? {}} prefix={index + ':detail:'} optional />
+      <DataFields fields={detailFields} values={formValues.details ?? {}} prefix={index + ':detail:'} optional
+        evidence={values.evidence} evidencePrefix="details." />
     </div>}
     {!fieldsOnly && !done && <label className="portal-check"><input type="checkbox" checked={approved} onChange={(event) => onApprove(event.target.checked)} />
       {needsReview ? 'I checked this record against the PDF. Import it.' : 'Import this record.'}</label>}
@@ -377,7 +365,8 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
       const { extractPortalPdf } = await import('./pdf.js');
       const result = await extractPortalPdf(file, password, kind, activeName, {
         forceScan, onScan: (page, total, position, count, phase) => {
-          const label = phase === 'locate' ? 'Finding holdings pages' : 'OCR page';
+          const label = phase === 'text' ? 'Reading PDF page' : phase === 'locate' ? 'Locating field pages'
+            : phase === 'expand' ? 'OCR expansion page' : 'OCR selected page';
           setProgress(label + " " + position + " of " + count + " (PDF page " + page + " of " + total + ")");
         },
       });
@@ -568,7 +557,7 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
         event.preventDefault();
         if (!extractionLocked) chooseFile(event.dataTransfer.files[0]);
       }}>
-        <Field label="Choose or drop a PDF (up to 10 MB)" type="file" accept=".pdf,application/pdf" disabled={extractionLocked}
+        <Field label={`Choose or drop a PDF (up to ${PDF_LIMIT_MB} MB)`} type="file" accept=".pdf,application/pdf" disabled={extractionLocked}
           onChange={(event) => chooseFile(event.target.files[0])} />
         {file && <small>{file.name}</small>}
       </div>
@@ -583,16 +572,10 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
             : passwordOpen && !draft ? scanRequested ? 'Unlock & Scan PDF' : 'Open & Extract PDF' : 'Extract PDF'}
         </button>}
         {canScanMore && <button type="button" disabled={!canExtract || extractionLocked} onClick={(event) => extract(event, true)}>
-          Scan more pages with OCR
+          Expand targeted page search
         </button>}
       </div>}
       {progress && <p role="status">{progress}</p>}
-      {draft?.scannedPages > 0 && <p role="status">{draft.ocrPagesUsed
-        ? "OCR used on " + draft.ocrPagesUsed + (draft.ocrPagesUsed === 1 ? " page." : " pages.")
-        : "OCR did not recover additional data."}</p>}
-      {draft?.deferredOcrPageCount > 0 && <p role="status">
-        The quick scan checked likely holdings pages. If any holdings are missing, choose Scan more pages with OCR.
-      </p>}
       {draft?.unreadPageCount > 0 && <p role="status">{draft.unreadPageCount}
         {draft.unreadPageCount === 1 ? " PDF page could" : " PDF pages could"} not be read. Results may be incomplete.</p>}
       {draft?.skippedOcrPageCount > 0 && <p role="status">OCR reached its scan limit.
@@ -601,7 +584,6 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
     </form>
     {!choosingOwner && draft?.rows.length > 0 && <form className="portal-form" onSubmit={confirm}>
       {!quickImport && <>
-        <ExtractionWarnings draft={draft} kind={kind} categoryName={activeName} />
         {!canScanMore && <div className="portal-actions"><button type="button" disabled={!file || extractionLocked}
           onClick={(event) => extract(event, scanRequested)}>Retry extraction from this PDF</button></div>}
       </>}
