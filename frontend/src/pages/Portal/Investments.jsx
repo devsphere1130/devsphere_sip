@@ -408,7 +408,12 @@ export function GoalsPage({ goals, investments, account, accountFor, accountScop
       <Donut title="Goal Target vs Allocated" rows={assigned.length && allocated == null ? [] : goalSplit(target, Number(allocated))}
         empty="No goal valuation available."
         progress={{ note: 'Target ' + money(target) }} />
-      <Bars title="Goal Progress" rows={measurable.map(({ goal, percent }) => [goal.data.name, percent, percent + '% of target'])} currency={false} />
+      <Bars title="Goal Progress" currency={false} scaleMax={100}
+        rows={measurable.map(({ goal, allocated: value }) => {
+          const exact = Number(value) / goal.data.target * 100;
+          const shown = exact >= 10 || Number.isInteger(exact) ? Math.round(exact) : Math.round(exact * 10) / 10;
+          return [goal.data.name, shown, shown + '% of target'];
+        })} />
       <Donut title="Goal Category Distribution" rows={categoryTotals(goals, () => 1)} currency={false} empty="No financial goals yet." />
       <Donut title="Goal Allocation Summary" rows={measurable.map(({ goal, allocated: value }) => [goal.data.name, Number(value)])}
         empty="No goal valuation available." />
