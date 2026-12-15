@@ -133,11 +133,12 @@ export function Pager({ page, setPage, total, size, showSinglePage = false, item
   </div>;
 }
 
-export function Bars({ title, rows, currency = true }) {
-  const max = Math.max(1, ...rows.map(([, amount]) => amount));
+// `scaleMax` fixes the full-bar value (e.g. 100 for percentages); otherwise bars are relative to the largest row.
+export function Bars({ title, rows, currency = true, scaleMax }) {
+  const max = scaleMax ?? Math.max(1, ...rows.map(([, amount]) => amount));
   return <Panel title={title}>{rows.length ? <ul className="portal-bars">{rows.map(([label, amount, secondary], index) => (
     <li key={index}><span>{label}</span><strong>{currency ? moneyLabel(amount) : amount}</strong>
-      <meter min={0} max={max} value={amount} aria-label={label} />
+      <meter min={0} max={max} value={Math.min(amount, max)} aria-label={label} />
       {secondary && <small>{secondary}</small>}
     </li>
   ))}</ul> : <p className="portal-empty">No data to display.</p>}</Panel>;
