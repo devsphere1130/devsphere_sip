@@ -362,7 +362,9 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
     setError('');
     setDraft(null);
     try {
-      const { extractPortalPdf } = await import('./pdf.js');
+      const { extractPortalPdf } = await import('./pdf.js').catch(() => {
+        throw new Error('The portal was updated while this page was open. Refresh the page (Ctrl+F5) and try again.');
+      });
       const result = await extractPortalPdf(file, password, kind, activeName, {
         forceScan, onScan: (page, total, position, count, phase) => {
           const label = phase === 'text' ? 'Reading PDF page' : phase === 'locate' ? 'Locating field pages'
