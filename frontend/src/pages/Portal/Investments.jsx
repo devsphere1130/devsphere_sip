@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { portalRequest } from './api.js';
-import { Badge, Bars, Donut, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
+import { Badge, Bars, Donut, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Signed, Table } from './components.jsx';
 import { Details } from './Portfolio.jsx';
 import { FundPage, isMutualFund } from './FundPage.jsx';
 import { GoalTrendChart, goalPoints } from './GoalChart.jsx';
-import { add, dateLabel, detailEntries, memberName, money, options } from './data.js';
+import { add, dateLabel, detailEntries, investedAmount, memberName, money, options } from './data.js';
 import { InvestmentValue, valuationEntries } from './ValuationView.jsx';
 import { currentAmount, currentTotal, portfolioKpiValue, portfolioValueLabel, valuationMoney } from './valuation.js';
 
@@ -23,11 +23,12 @@ export function InvestmentTable({ rows, account, showOwner, listing, owner, onVi
     rows={rows.map((row) => [row.id, [
       <><strong>{row.data.name}</strong><small>{row.data.institution}</small></>,
       ...(showOwner ? [owner?.(row) || memberName(account, row.member)] : []), row.category_name,
-      money(row.data.invested),
+      money(investedAmount(row)),
       <InvestmentValue row={row} basis="statement" />,
       <InvestmentValue row={row} basis="latest" />,
-      ...(listing ? [valuationMoney(row.valuation?.invested_difference), dateLabel(row.data.investment_date)]
-        : [valuationMoney(row.valuation?.comparison)]),
+      ...(listing ? [<Signed value={row.valuation?.invested_difference}>{valuationMoney(row.valuation?.invested_difference)}</Signed>,
+        dateLabel(row.data.investment_date)]
+        : [<Signed value={row.valuation?.comparison}>{valuationMoney(row.valuation?.comparison)}</Signed>]),
       dateLabel(row.valuation?.maturity?.date ?? row.data.maturity_date),
       <div className="portal-actions"><button onClick={() => onView(row)}>View</button>
         {onEdit && <button onClick={() => onEdit(row)}>Edit</button>}
@@ -73,7 +74,7 @@ export function InvestmentDetail({ row, account, onClose, onUpload }) {
   return <Modal title={row.data.name} onClose={onClose}><div className="portal-form portal-investment-detail">
     {(row.category_name || row.data.institution) && <p>{[row.category_name, row.data.institution].filter(Boolean).join(' · ')}</p>}
     <div className="portal-investment-detail-summary">
-      <Metrics items={[[ 'Invested amount', money(row.data.invested) ], [displayValueLabel, valuationMoney(displayValue), displayValueNote]]} />
+      <Metrics items={[[ 'Invested amount', money(investedAmount(row)) ], [displayValueLabel, valuationMoney(displayValue), displayValueNote]]} />
     </div>
     {primaryDetails.length > 0 && <Details entries={primaryDetails} />}
     {valuationDetails.length > 0 && <><h3>Valuation</h3><Details entries={valuationDetails} /></>}
@@ -132,7 +133,7 @@ export function InvestmentDashboard({ rows, goals, account, go, label = 'Client 
     </Heading>
     {children}
     <Metrics items={[
-      ['Total Invested Amount', money(add(rows, (row) => row.data.invested))], ['Current Portfolio Value', portfolioKpiValue(summary, rows),
+      ['Total Invested Amount', money(add(rows, (row) => investedAmount(row)))], ['Current Portfolio Value', portfolioKpiValue(summary, rows),
         summary?.statement_value_count ? summary.statement_value_count + ' recorded statement value(s) included when no current valuation is available' : undefined],
       ['Total Investments', rows.length], ['Categories', new Set(rows.map((row) => row.category)).size],
       ['Financial Goals', goals.length], ['Goal Target Amount', money(targets)],
@@ -143,7 +144,7 @@ export function InvestmentDashboard({ rows, goals, account, go, label = 'Client 
     <div className="portal-grid">
       <Donut title="Investment Category Distribution" rows={categoryTotals(rows, () => 1)} currency={false} />
       <Bars title="Invested vs Current Value" rows={[
-        ['Known invested amount', add(rows, (row) => row.data.invested)],
+        ['Known invested amount', add(rows, (row) => investedAmount(row))],
         ...(valued == null ? [] : [['Known current / statement value', Number(valued)]]),
       ]} />
       <Donut title="Investment Allocation" rows={allocationRows}

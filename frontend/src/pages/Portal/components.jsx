@@ -17,9 +17,21 @@ export function Panel({ id, title, children, action }) {
   </section>;
 }
 
+// Green for a profit, red for a loss, neutral for zero or an unavailable figure.
+export function changeTone(value) {
+  const amount = value == null || value === '' ? NaN : Number(value);
+  return amount > 0 ? 'portal-holding-gain' : amount < 0 ? 'portal-holding-loss' : undefined;
+}
+
+export function Signed({ value, children }) {
+  return <span className={changeTone(value)}>{children}</span>;
+}
+
+// A fourth item, `change`, is the signed number that colours the value as a profit or loss.
 export function Metrics({ items }) {
-  return <div className="portal-metrics">{items.map(([label, value, note]) => (
-    <div className="portal-metric" key={label}><span>{label}</span><strong>{value}</strong>{note && <small>{note}</small>}</div>
+  return <div className="portal-metrics">{items.map(([label, value, note, change]) => (
+    <div className="portal-metric" key={label}><span>{label}</span>
+      <strong className={changeTone(change)}>{value}</strong>{note && <small>{note}</small>}</div>
   ))}</div>;
 }
 

@@ -28,7 +28,7 @@ from .models import (
     PortalAccount, PortalMember, Record, StoredFile,
 )
 from .serializers import AccountSerializer, CategorySerializer, MemberSerializer, validate_record_data
-from .transactions import TransactionPayload, is_mutual_fund, ledger_response, require_units, store_cas_transactions
+from .transactions import TransactionPayload, is_mutual_fund, ledger, ledger_response, require_units, store_cas_transactions
 from .storage import StorageUnavailable, get_storage, retention_days, storage_available
 
 
@@ -87,12 +87,13 @@ def record_data(row, assignments, today=None, quotes=(), amfi_quote=None):
         'updated_at': row.updated_at, 'data': row.data,
     }
     if today and row.kind in ('holding', 'policy', 'investment'):
-        result['valuation'] = value_record(row, today, quotes=quotes, amfi_quote=amfi_quote)
+        fund_ledger = ledger(row, list(row.transactions.all())) if row.kind == 'investment' and is_mutual_fund(row) else None
+        result['valuation'] = value_record(row, today, quotes=quotes, amfi_quote=amfi_quote, ledger=fund_ledger)
     return result
 
 
 def workspace_data(accounts, kinds, member=None):
-    rows = Record.objects.filter(account__in=accounts, kind__in=kinds).select_related('category', 'document')
+    rows = Record.objects.filter(account__in=accounts, kind__in=kinds).select_related('category', 'document').prefetch_related('transactions')
     docs = Document.objects.filter(account__in=accounts, kind__in=kinds)
     if member:
         rows = rows.filter(member=member)

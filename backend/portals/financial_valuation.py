@@ -571,7 +571,7 @@ def mutual_fund_isin(record):
     return isin if re.fullmatch(r'INF[A-Z0-9]{8}[0-9]', isin) else None
 
 
-def mutual_fund_valuation(ctx, isin, quote, reported):
+def mutual_fund_valuation(ctx, isin, quote, reported, ledger=None):
     units = ctx.amount(ctx.details.get('Units'), 'Statement units')
     statement_nav = decimal_value(ctx.details.get('Statement NAV'))
     ctx.input(isin=isin, units=units, statement_nav=statement_nav if statement_nav else None)
@@ -591,15 +591,22 @@ def mutual_fund_valuation(ctx, isin, quote, reported):
     ctx.source('AMFI')
     ctx.input(latest_nav=price, scheme_code=scheme['scheme_code'])
     stale = (ctx.today - dated).days > 7
-    if reported is None or reported < dated:
+    later = bool(ledger and ledger['later_count'])
+    if not later and (reported is None or reported < dated):
         ctx.warn('The estimate uses recorded statement units. Later transactions may change the value.')
     if reported is None:
         ctx.require('Statement date')
+    if later:
+        # Transactions after the statement date move the unit balance: value those units, not the statement units.
+        ctx.input(units_after_transactions=ledger['units'])
+        ctx.current(max(ledger['units'], Decimal('0')) * price, dated, 'AMFI NAV × units after later transactions',
+                    'STALE' if stale else 'ESTIMATED', comparable=False, require_statement_date=False)
+        return
     ctx.current(units * price, dated, 'AMFI NAV × statement units', 'STALE' if stale else 'ESTIMATED',
                 require_statement_date=False)
 
 
-def value_record(record, today, *, amfi_quote=None, quotes=()):
+def value_record(record, today, *, amfi_quote=None, quotes=(), ledger=None):
     category = record.category.name if record.category_id else record.data.get('policy_type', 'Mutual Funds')
     ctx = Valuation(record, today, category)
     with localcontext() as precision:
@@ -613,7 +620,7 @@ def value_record(record, today, *, amfi_quote=None, quotes=()):
         elif record.kind == 'investment':
             reported = investment_statement(ctx)
             if category == MUTUAL_FUNDS:
-                mutual_fund_valuation(ctx, mutual_fund_isin(record), amfi_quote, reported)
+                mutual_fund_valuation(ctx, mutual_fund_isin(record), amfi_quote, reported, ledger)
             elif category == FD:
                 fd_valuation(ctx)
             elif category == PPF:
@@ -628,6 +635,10 @@ def value_record(record, today, *, amfi_quote=None, quotes=()):
             ctx.result['display_value'] = base_value
             base_amount = decimal_value(base_value)
             invested = decimal_value(record.data.get('invested'))
+            if ledger and ledger['later_count'] and ledger['invested'] is not None:
+                # Statement cost plus later purchases less redemptions, as shown on the fund page.
+                invested = ledger['invested']
+                ctx.result['net_invested'] = money(invested)
             if base_amount is not None and invested is not None:
                 ctx.result['invested_difference'] = money(base_amount - invested)
     return ctx.result

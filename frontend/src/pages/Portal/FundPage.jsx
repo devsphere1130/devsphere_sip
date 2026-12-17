@@ -152,7 +152,7 @@ export function FundPage({ row, account, prefix = '', canEdit = false, label, ba
           [statementNav && 'Statement NAV ' + formatNav(statementNav), statementDate && dateLabel(statementDate)].filter(Boolean).join(' · ') || undefined],
         ['Current value', summary ? valuationMoney(latestValue) : loading, summary ? valueNote : undefined],
         ['Gain / loss', gain == null ? 'Unavailable' : valuationMoney(gain),
-          gain == null ? undefined : percent(gain, invested) + ' on net invested'],
+          gain == null ? undefined : percent(gain, invested) + ' on net invested', gain],
       ]} />
     </Panel>
     <Panel title="Transaction history">

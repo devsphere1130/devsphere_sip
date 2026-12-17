@@ -194,7 +194,8 @@ export function Overview({ account, rows, documents, go, onUpload, member, previ
   const metrics = [
     ...(allowed('mutual') ? [
       ['Mutual Fund Est. Value', estimatedTotal, 'Latest NAV × statement units'],
-      ['Change Since CAS', holdings.some((row) => change(row) == null) ? 'Pending NAV' : money(add(holdings, (row) => Number(change(row)))), 'Assumes units unchanged'],
+      ['Change Since CAS', holdings.some((row) => change(row) == null) ? 'Pending NAV' : money(add(holdings, (row) => Number(change(row)))), 'Assumes units unchanged',
+        holdings.some((row) => change(row) == null) ? null : add(holdings, (row) => Number(change(row)))],
       ['Mutual Fund Schemes', holdings.length],
     ] : []),
     ...(allowed('insurance') ? [
