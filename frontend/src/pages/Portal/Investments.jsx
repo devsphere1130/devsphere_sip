@@ -4,7 +4,7 @@ import { portalRequest } from './api.js';
 import { Badge, Bars, Donut, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Signed, Table } from './components.jsx';
 import { Details } from './Portfolio.jsx';
 import { FundPage, isMutualFund } from './FundPage.jsx';
-import { GoalTrendChart, goalPoints } from './GoalChart.jsx';
+import { AssignedInvestmentPies, GoalTrendChart, goalPoints } from './GoalChart.jsx';
 import { add, dateLabel, detailEntries, investedAmount, memberName, money, options } from './data.js';
 import { InvestmentValue, valuationEntries } from './ValuationView.jsx';
 import { currentAmount, currentTotal, portfolioKpiValue, portfolioValueLabel, valuationMoney } from './valuation.js';
@@ -64,7 +64,7 @@ export function InvestmentDetail({ row, account, onClose, onUpload }) {
     'Calculated maturity', 'Coupon payment', 'Accrued coupon interest',
   ]);
   const valuationDetails = valuationEntries(row.valuation)
-    .filter(([label]) => !['Valuation status', 'Maturity calculation status', 'Maturity date'].includes(label))
+    .filter(([label]) => !['Valuation status', 'Maturity calculation status', 'Maturity date', 'Method'].includes(label))
     .map(([label, value]) => [label, label === 'Statement value' && statementValue != null
       ? valuationMoney(statementValue)
       : hasDetailValue(value) ? value
@@ -74,7 +74,7 @@ export function InvestmentDetail({ row, account, onClose, onUpload }) {
   return <Modal title={row.data.name} onClose={onClose}><div className="portal-form portal-investment-detail">
     {(row.category_name || row.data.institution) && <p>{[row.category_name, row.data.institution].filter(Boolean).join(' · ')}</p>}
     <div className="portal-investment-detail-summary">
-      <Metrics items={[[ 'Invested amount', money(investedAmount(row)) ], [displayValueLabel, valuationMoney(displayValue), displayValueNote]]} />
+      <Metrics items={[[ 'Invested amount', money(investedAmount(row)) ], [displayValueLabel, valuationMoney(displayValue), displayValueNote, undefined, 'green']]} />
     </div>
     {primaryDetails.length > 0 && <Details entries={primaryDetails} />}
     {valuationDetails.length > 0 && <><h3>Valuation</h3><Details entries={valuationDetails} /></>}
@@ -205,7 +205,7 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
     return <>
       <FundPage row={fund} account={account} prefix={prefix} canEdit={canEditTransactions} label="Investment Management"
         backLabel="Back to investments" onBack={() => setFundId(null)} onUpload={onUploadInvestment} onDetails={setDetail}
-        goalName={goals.find((goal) => goal.id === fund.assigned_goal)?.data.name} onOpenGoal={onOpenGoal} />
+        goal={goals.find((goal) => goal.id === fund.assigned_goal)} onOpenGoal={onOpenGoal} />
       {detailModal}
     </>;
   }
@@ -290,13 +290,22 @@ function GoalDetails({ goal, investments, account, path, prefix, canEditTransact
   }
 
   const points = goalPoints(history, assigned);
+  // Goal totals: each investment counts at its current value, or its statement value when none is available.
+  const target = Number(goal.data.target);
+  const goalInvested = add(assigned, (row) => Number(investedAmount(row) ?? 0));
+  const valued = assigned.map((row) => currentAmount(row) ?? row.valuation?.statement_value ?? row.data.value);
+  const fromStatement = assigned.filter((row) => currentAmount(row) == null).length;
+  const valueKnown = valued.every((value) => value != null);
+  const goalValue = valueKnown ? valued.reduce((sum, value) => sum + Number(value), 0) : null;
+  const goalGain = goalValue != null && assigned.length ? goalValue - goalInvested : null;
+  const goalPercent = goalValue != null && target > 0 ? progressPercent(goalValue, target) : null;
   const pointFor = (month) => points.find((point) => point.month === month);
   const detailModal = investment && <InvestmentDetail row={investment} account={account} onClose={() => setInvestmentId(null)}
     onUpload={onUploadInvestment ? (row) => { setInvestmentId(null); onUploadInvestment(row); } : undefined} />;
   if (fund) {
     return <>
       <FundPage row={fund} account={account} prefix={prefix} canEdit={canEditTransactions} label={label}
-        backLabel={'Back to ' + goal.data.name} goalName={goal.data.name} onBack={() => setFundId(null)}
+        backLabel={'Back to ' + goal.data.name} goal={goal} onBack={() => setFundId(null)}
         onUpload={onUploadInvestment} onDetails={(row) => setInvestmentId(row.id)} />
       {detailModal}
     </>;
@@ -306,28 +315,41 @@ function GoalDetails({ goal, investments, account, path, prefix, canEditTransact
       <Link className="portal-button" to="?">Back to financial goals</Link>
       {onEdit && <button type="button" onClick={() => onEdit(goal)}>Edit goal</button>}
     </Heading>
-    <Panel>
-      <Details entries={[
-        ['Status', goal.data.status], ['Target amount', money(goal.data.target)],
-        ['Target date', dateLabel(goal.data.target_date)], ['Notes', goal.data.notes],
-      ]} />
-    </Panel>
+    <Metrics items={[
+      ['Status', <GoalStatus status={goal.data.status} />,
+        goal.data.status === 'Completed' ? 'Goal completed' : timeToTarget(goal.data.target_date)],
+      ['Target amount', money(target), goal.data.target_date ? 'By ' + dateLabel(goal.data.target_date) : undefined],
+      ['Net invested', money(goalInvested), assigned.length + ' assigned investment' + (assigned.length === 1 ? '' : 's')],
+      ['Current value', goalValue == null ? 'Unavailable' : money(goalValue),
+        goalValue == null ? 'A value is missing for an assigned investment'
+          : fromStatement ? fromStatement + ' statement value(s) included' : 'Latest AMFI NAV', undefined, 'green'],
+      ['Gain / loss', goalGain == null ? '—' : money(goalGain),
+        goalGain != null && goalInvested > 0 ? (goalGain / goalInvested * 100).toFixed(2) + '% on net invested' : undefined, goalGain],
+      ['Progress', goalPercent == null ? 'Unavailable' : goalPercent + '%', 'of the target amount'],
+      ['Remaining to target', goalValue == null ? 'Unavailable' : goalValue >= target ? 'Target reached' : money(target - goalValue),
+        goalValue == null ? undefined : 'Target minus current value'],
+    ]} />
+    <Donut title="Target Amount Split"
+      rows={goalValue == null ? [] : assigned.map((row, index) => [row.data.name, Number(valued[index])])}
+      remaining={goalValue == null ? undefined : ['Remaining to target', Math.max(0, target - goalValue)]}
+      center={goalPercent == null ? undefined : goalPercent + '%'}
+      empty={assigned.length ? 'Value unavailable for an assigned investment.' : 'No investments assigned yet.'}
+      note={'Target ' + money(target) + (goalValue == null ? '' : ' · Assigned funds ' + money(goalValue)
+        + (goalValue >= target ? ' · Target reached' : ' · Remaining ' + money(target - goalValue)))} />
+    {goal.data.notes?.trim() && <Panel title="Notes"><p>{goal.data.notes}</p></Panel>}
     <Panel title="Assigned Investments" action={onAssigned && <button type="button" className="portal-primary"
       onClick={() => { setError(''); setSelected([]); setAssigning(true); }}>Assign investment</button>}>
-      <Table headings={['Investment', 'Category', 'Statement NAV / Value', 'Latest NAV / Value', 'Actions']}
-        scrollLabel="Assigned investments"
-        onRowClick={(id) => (isMutualFund(assigned.find((row) => row.id === id)) ? setFundId : setInvestmentId)(id)}
-        rows={assigned.map((row) => [row.id, [
-          row.data.name, row.category_name, <InvestmentValue row={row} basis="statement" />,
-          <InvestmentValue row={row} basis="latest" />,
-          <div className="portal-actions">
-            <button type="button" onClick={() => (isMutualFund(row) ? setFundId : setInvestmentId)(row.id)}>View</button>
-            {onUnassign && <button type="button" onClick={async () => {
-              await onUnassign(goal, row);
-              setVersion((value) => value + 1);
-            }}>Unassign</button>}
-          </div>,
-        ]])} empty="No investments assigned." />
+      <AssignedInvestmentPies
+        items={assigned.map((row, index) => ({
+          row, invested: investedAmount(row) == null ? null : Number(investedAmount(row)),
+          value: valued[index] == null ? null : Number(valued[index]),
+          latestNav: Number(row.valuation?.inputs?.latest_nav), valuationDate: row.valuation?.valuation_date,
+        }))}
+        onView={(row) => (isMutualFund(row) ? setFundId : setInvestmentId)(row.id)}
+        onUnassign={onUnassign && (async (row) => {
+          await onUnassign(goal, row);
+          setVersion((value) => value + 1);
+        })} />
     </Panel>
     <Panel title="Monthly History">
       <ErrorText message={historyError} />
@@ -368,6 +390,61 @@ function GoalDetails({ goal, investments, account, path, prefix, canEditTransact
   </>;
 }
 
+// Status with a motion cue: "Live" with a pulsing dot while in progress, a still hollow dot while pending, a check when done.
+function GoalStatus({ status }) {
+  const tone = status === 'Completed' ? 'done' : status === 'In Progress' ? 'live' : 'pending';
+  return <span className={'portal-goal-status portal-goal-status--' + tone}>
+    <span className="portal-goal-status-icon" aria-hidden="true">{tone === 'done' ? '✓' : ''}</span>
+    {tone === 'live' ? 'Live' : status}
+  </span>;
+}
+
+// "3 yrs 8 mos left" until the target date (local calendar months), or how long ago it passed.
+function timeToTarget(targetDate, today = new Date()) {
+  if (!targetDate) return 'No target date set';
+  const [year, month, day] = targetDate.split('-').map(Number);
+  const target = new Date(year, month - 1, day);
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const past = target < start;
+  const [from, to] = past ? [target, start] : [start, target];
+  // Whole calendar months between the two dates.
+  const months = (to.getFullYear() - from.getFullYear()) * 12 + to.getMonth() - from.getMonth()
+    - (to.getDate() < from.getDate() ? 1 : 0);
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  const parts = [years && years + (years === 1 ? ' yr' : ' yrs'), rest && rest + (rest === 1 ? ' mo' : ' mos')].filter(Boolean);
+  const span = parts.length ? parts.join(' ') : 'Under a month';
+  return past ? 'Target date passed ' + span.toLowerCase() + ' ago' : span + ' left to target date';
+}
+
+// Small shares keep one decimal (0.6%), so a goal that has started never reads as 0%.
+function progressPercent(value, target) {
+  const exact = Number(value) / Number(target) * 100;
+  return exact >= 10 || Number.isInteger(exact) ? Math.round(exact) : Math.round(exact * 10) / 10;
+}
+
+function GoalProgress({ items }) {
+  return <Panel title="Goal Progress">
+    {items.length ? <ul className="portal-goal-progress">{items.map(({ goal, allocated }) => {
+      const target = Number(goal.data.target);
+      const known = allocated != null;
+      const value = Number(allocated);
+      const percent = known ? progressPercent(value, target) : null;
+      const remaining = known ? Math.max(0, target - value) : null;
+      return <li key={goal.id}>
+        <div className="portal-goal-progress-head"><span>{goal.data.name}</span>
+          <strong>{percent == null ? 'Unavailable' : percent + '%'}</strong></div>
+        <div className="portal-goal-progress-track" role="progressbar" aria-label={goal.data.name + ' progress'}
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent == null ? undefined : Math.min(100, percent)}>
+          <div style={{ width: Math.min(100, percent ?? 0) + '%' }} />
+        </div>
+        <small>{known ? <>{money(value)} of {money(target)} · {remaining > 0 ? money(remaining) + ' to go' : 'Target reached'}</>
+          : 'Value unavailable for an assigned investment · Target ' + money(target)}</small>
+      </li>;
+    })}</ul> : <p className="portal-empty">No financial goals yet.</p>}
+  </Panel>;
+}
+
 export function GoalsPage({ goals, investments, account, accountFor, accountScoped = false, onEdit, onDelete, onUnassign,
   onAssigned, onUploadInvestment, canEditTransactions = false, label = 'Client Portal', owner, summary, children }) {
   const [params] = useSearchParams();
@@ -393,6 +470,9 @@ export function GoalsPage({ goals, investments, account, accountFor, accountScop
   const allocatedValue = allocatedSummary?.total_value ?? allocatedSummary?.known_value ?? (assigned.length ? null : '0.00');
   const allocated = allocatedValue == null ? null : Number(allocatedValue);
   const measurable = totals.filter((item) => item.percent != null);
+  // The goal that still needs the most money: target minus the known value of its investments.
+  const mostToPay = measurable.map((item) => ({ ...item, remaining: Number(item.goal.data.target) - Number(item.allocated) }))
+    .filter((item) => item.remaining > 0).sort((a, b) => b.remaining - a.remaining)[0];
   const average = measurable.length ? Math.round(add(measurable, (item) => item.percent) / measurable.length) + '%' : '0%';
   return <>
     <Heading label={label} title="Financial Goals" description="Set a target and track the investments assigned to it.">
@@ -402,20 +482,16 @@ export function GoalsPage({ goals, investments, account, accountFor, accountScop
     <Metrics items={[
       ['Total Goals', goals.length], ['Target Amount', money(target)], ['Allocated Value', portfolioKpiValue(allocatedSummary, assigned),
         allocatedSummary?.statement_value_count ? allocatedSummary.statement_value_count + ' statement value(s) included' : undefined],
-      ['Highest Goal', money(Math.max(0, ...goals.map((goal) => goal.data.target)))],
+      ['Highest Amount to Pay', mostToPay ? money(mostToPay.remaining) : '—',
+        mostToPay ? mostToPay.goal.data.name + ' · ' + money(Number(mostToPay.allocated)) + ' of ' + money(mostToPay.goal.data.target)
+          : 'No goal with an amount left to pay', undefined, 'green'],
       ['Completed Goals', goals.filter((goal) => goal.data.status === 'Completed').length], ['Average Known Progress', average],
     ]} />
     <div className="portal-grid">
       <Donut title="Goal Target vs Allocated" rows={assigned.length && allocated == null ? [] : goalSplit(target, Number(allocated))}
         empty="No goal valuation available."
         progress={{ note: 'Target ' + money(target) }} />
-      <Bars title="Goal Progress" currency={false} scaleMax={100}
-        rows={measurable.map(({ goal, allocated: value }) => {
-          const exact = Number(value) / goal.data.target * 100;
-          const shown = exact >= 10 || Number.isInteger(exact) ? Math.round(exact) : Math.round(exact * 10) / 10;
-          return [goal.data.name, shown, shown + '% of target'];
-        })} />
-      <Donut title="Goal Category Distribution" rows={categoryTotals(goals, () => 1)} currency={false} empty="No financial goals yet." />
+      <GoalProgress items={totals} />
       <Donut title="Goal Allocation Summary" rows={measurable.map(({ goal, allocated: value }) => [goal.data.name, Number(value)])}
         empty="No goal valuation available." />
     </div>

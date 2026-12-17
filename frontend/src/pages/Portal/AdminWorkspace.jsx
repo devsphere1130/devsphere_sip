@@ -642,7 +642,7 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         content = <FundPage row={fund} account={byId(fund.account)} prefix={'accounts/' + fund.account + '/'} canEdit
           label="Administration" backLabel="Back to investments" onBack={() => setFundId(null)}
           onUpload={uploadInvestmentStatement} onDetails={setDetail}
-          goalName={recordsOf(records, 'goal').find((goal) => goal.id === fund.assigned_goal)?.data.name}
+          goal={recordsOf(records, 'goal').find((goal) => goal.id === fund.assigned_goal)}
           onOpenGoal={(id) => go('investments-goals?goal=' + id)} />;
         break;
       }
@@ -685,7 +685,8 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         <Metrics items={[
           ['Investments', investments.length], ['Total Invested', money(add(investments, (row) => investedAmount(row)))],
           ['Current Value', portfolioKpiValue(investmentSummary, investments),
-            investmentSummary?.statement_value_count ? investmentSummary.statement_value_count + ' statement value(s) included' : undefined],
+            investmentSummary?.statement_value_count ? investmentSummary.statement_value_count + ' statement value(s) included' : undefined,
+            undefined, 'green'],
           ['Categories', new Set(investments.map((row) => row.category)).size],
         ]} />
         <Panel title="Investment Listing" action={investmentSearchControl}>
