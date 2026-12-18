@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import LoginPage from '../pages/Login/LoginPage.jsx';
 import AppLayout from '../components/layout/AppLayout.jsx';
+import PageLoader from '../components/common/PageLoader.jsx';
 import ProtectedRoute from './ProtectedRoute.jsx';
 import { ADMIN_PATH } from '../pages/Portal/data.js';
 
@@ -17,7 +18,7 @@ export default function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/portal/admin/*" element={<LegacyAdministrationRoute />} />
-      <Route path="/portal/*" element={<Suspense fallback={<p role="status">Loading portal…</p>}><PortalApp /></Suspense>} />
+      <Route path="/portal/*" element={<Suspense fallback={<PageLoader label="Opening your workspace…" />}><PortalApp /></Suspense>} />
       <Route
         element={
           <ProtectedRoute>
@@ -25,7 +26,7 @@ export default function AppRoutes() {
           </ProtectedRoute>
         }
       >
-        <Route path={ADMIN_PATH + '/*'} element={<Suspense fallback={<p role="status">Loading administration…</p>}>
+        <Route path={ADMIN_PATH + '/*'} element={<Suspense fallback={<PageLoader label="Opening your workspace…" />}>
           <PortalApp administration />
         </Suspense>} />
       </Route>

@@ -1,4 +1,5 @@
 import { apiRequest } from './api.js';
+import { clearAllPages } from './pageCache.js';
 
 const TOKEN_KEY = 'mns_access_token';
 const REFRESH_KEY = 'mns_refresh_token';
@@ -14,6 +15,7 @@ export async function login({ email, password, remember }) {
 }
 
 export function saveAdvisorSession(data, email, remember) {
+  clearAllPages();
   // "Keep me signed in" -> localStorage, otherwise cleared when the tab closes.
   const storage = remember ? localStorage : sessionStorage;
   localStorage.removeItem(TOKEN_KEY);
@@ -30,6 +32,7 @@ export function getAccessToken() {
 }
 
 export function logout() {
+  clearAllPages();
   [localStorage, sessionStorage].forEach((s) => {
     s.removeItem(TOKEN_KEY);
     s.removeItem(REFRESH_KEY);

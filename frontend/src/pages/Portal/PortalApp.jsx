@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Car, ChevronDown, FileText, Heart, HeartPulse, LayoutDashboard, LogOut, Shield, Target,
   TrendingUp, UsersRound, Wallet } from 'lucide-react';
+import PageLoader from '../../components/common/PageLoader.jsx';
 import logo from '../../assets/images/logo-small.png';
 import { getAccessToken, logout as logoutAdvisor } from '../../services/authService.js';
-import { clearPortalSession, hasPortalSession, portalRequest } from './api.js';
+import { clearPageData, readPage, readSession, tokenOwner, writePage, writeSession } from '../../services/pageCache.js';
+import { clearPortalSession, hasPortalSession, portalAccessToken, portalRequest } from './api.js';
 import { ADMIN_NAV, ADMIN_PATH, clientNav, pageModule } from './data.js';
 import { ErrorText, Panel } from './components.jsx';
 import { AdminWorkspace } from './AdminWorkspace.jsx';
@@ -80,21 +82,23 @@ function Sidebar({ account, base, page, nav, open, onClose, onLogout }) {
     <footer><strong>{account.name}</strong><small>{account.email}</small><button onClick={onLogout}><LogOut size={16} /> Sign Out</button></footer>
   </aside>;
 }
-function PortalWorkspace({ actor, page, previewId, onLogout }) {
+function PortalWorkspace({ actor, owner, page, previewId, onLogout }) {
   const admin = actor.role === 'admin';
   const preview = admin && Boolean(previewId);
   const base = preview ? ADMIN_PATH + '/preview/' + previewId : admin ? ADMIN_PATH : '/portal/' + actor.role;
   const navigate = useNavigate();
-  const [accounts, setAccounts] = useState([]);
-  const [accountsReady, setAccountsReady] = useState(false);
+  const [accounts, setAccounts] = useState(() => (admin && readPage(owner, 'accounts')) || []);
+  const [accountsReady, setAccountsReady] = useState(() => Boolean(admin && readPage(owner, 'accounts')));
   const [selected, setSelected] = useState('');
   const [member, setMember] = useState(null);
-  const [workspace, setWorkspace] = useState(null);
-  const [categories, setCategories] = useState([]);
+  const [loaded, setLoaded] = useState(null);
   const [mobile, setMobile] = useState(false);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
-  const reload = useCallback(() => setVersion((value) => value + 1), []);
+  const reload = useCallback(() => {
+    clearPageData(); // A saved change can affect any page, so none may show its old data.
+    setVersion((value) => value + 1);
+  }, []);
   const target = preview ? accounts.find((account) => String(account.id) === previewId) : actor;
   const nav = admin && !preview ? ADMIN_NAV : target ? clientNav(target) : [];
   const available = nav.flatMap(([id, , , children]) => [id, ...(children || []).map(([child]) => child)]);
@@ -108,22 +112,26 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
   const resourceMember = ['members', 'investment'].includes(module) ? null : member;
   const view = [base, module].join(':');
   const dataKey = clientMode ? [view, resourceMember].join(':') : base;
+  // A page opened before in this tab shows its last data at once, also after a reload, while fresh data loads.
+  const workspace = loaded?.key === dataKey ? loaded : readPage(owner, dataKey) ?? loaded;
   const showWorkspace = workspace?.key === dataKey && (!admin || accountsReady);
   // Switching family member keeps the current page on screen (dimmed) until that member's data arrives.
   const refreshing = clientMode && !showWorkspace && !error && workspace?.view === view && (!admin || accountsReady);
   const displayed = showWorkspace || refreshing;
+  const updating = showWorkspace && loaded?.key !== dataKey && !error;
 
   useEffect(() => {
     if (!admin) return;
     let active = true;
     portalRequest('accounts/').then((results) => {
       if (active) {
+        writePage(owner, 'accounts', results);
         setAccounts(results);
         setAccountsReady(true);
       }
     }).catch((failure) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [admin, version]);
+  }, [admin, owner, version]);
 
   useEffect(() => {
     if (!module) return;
@@ -136,12 +144,13 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
       categoryOptions ? portalRequest('categories/', { params: preview ? { preview: previewId } : undefined }) : [],
     ]).then(([results, master]) => {
       if (active) {
-        setWorkspace({ ...results, key: dataKey, view, scopeMember: resourceMember });
-        setCategories(master);
+        const next = { ...results, key: dataKey, view, scopeMember: resourceMember, categories: master };
+        writePage(owner, dataKey, next);
+        setLoaded(next);
       }
     }).catch((failure) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [categoryOptions, clientMode, dataKey, view, resourceMember, module, navValuationPage, preview, previewId, version]);
+  }, [categoryOptions, clientMode, dataKey, view, resourceMember, module, navValuationPage, preview, previewId, version, owner]);
 
   useEffect(() => {
     if (!mobile) return;
@@ -175,15 +184,16 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
           ))}
         </nav>
       </Panel>}
+      {updating && <p className="portal-updating" role="status">Updating…</p>}
       <ErrorText message={error} />
       {!currentPage && <Panel title="No modules available"><p>Ask your portal administrator to enable access.</p></Panel>}
-      {currentPage && !displayed && !error && <p role="status">Loading workspace…</p>}
+      {currentPage && !displayed && !error && <PageLoader label="Loading page…" />}
       {currentPage && displayed && (clientMode ? <div className={'portal-workspace' + (refreshing ? ' is-refreshing' : '')} aria-busy={refreshing}>
         <ClientWorkspace page={currentPage} account={account} member={refreshing ? workspace.scopeMember : member}
-          selectedMember={member} setMember={setMember} workspace={workspace} categories={categories} reload={reload} go={go} readonly={preview} />
+          selectedMember={member} setMember={setMember} workspace={workspace} categories={workspace.categories} reload={reload} go={go} readonly={preview} />
       </div>
         : <AdminWorkspace page={currentPage} accounts={accounts} selected={selected} setSelected={setSelected}
-          workspace={workspace} categories={categories} reload={reload} go={go} />)}
+          workspace={workspace} categories={workspace.categories} reload={reload} go={go} />)}
   </>;
   if (admin) return <section className="portal portal-main portal-embedded">{content}</section>;
 
@@ -201,9 +211,10 @@ function PortalWorkspace({ actor, page, previewId, onLogout }) {
 export default function PortalApp({ administration = false }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [actor, setActor] = useState(null);
+  const [owner] = useState(() => tokenOwner(administration ? getAccessToken() : portalAccessToken()));
+  const [actor, setActor] = useState(() => readSession(owner) ?? null);
   const hasSession = administration ? Boolean(getAccessToken()) : hasPortalSession();
-  const [loading, setLoading] = useState(hasSession);
+  const [loading, setLoading] = useState(hasSession && !actor);
   const [error, setError] = useState('');
   const path = location.pathname.split('/');
   const role = administration ? 'admin' : path[2];
@@ -213,7 +224,11 @@ export default function PortalApp({ administration = false }) {
   useEffect(() => {
     let active = true;
     if (hasSession) {
-      portalRequest('session/').then((session) => { if (active) setActor(session); })
+      portalRequest('session/').then((session) => {
+        if (!active) return;
+        writeSession(owner, session);
+        setActor(session);
+      })
         .catch((failure) => { if (active) setError(failure.message); })
         .finally(() => { if (active) setLoading(false); });
     }
@@ -228,7 +243,7 @@ export default function PortalApp({ administration = false }) {
       active = false;
       window.removeEventListener(eventName, expired);
     };
-  }, [administration, hasSession, loginPath, navigate]);
+  }, [administration, hasSession, loginPath, navigate, owner]);
 
   function logout() {
     clearPortalSession();
@@ -237,13 +252,13 @@ export default function PortalApp({ administration = false }) {
   }
 
   if (role === 'login') return <Navigate to={'/login' + location.search} replace />;
-  if (loading) return <p role="status">Checking workspace access…</p>;
+  if (loading) return <PageLoader label="Opening your workspace…" />;
   if (!actor && error && hasSession) return <section className={'portal portal-main' + (administration ? ' portal-embedded' : '')}>
     <ErrorText message={error} /><Link to={loginPath}>Back to sign in</Link>
   </section>;
   if (!actor) return <Navigate to={loginPath} replace />;
   if (role !== actor.role) return <Navigate to={actor.role === 'admin' ? ADMIN_PATH : '/portal/' + actor.role} replace />;
   const preview = role === 'admin' && segment === 'preview' && /^\d+$/.test(previewId ?? '');
-  return <PortalWorkspace key={actor.role + (preview ? previewId : '')} actor={actor} page={preview ? previewPage : segment}
+  return <PortalWorkspace key={actor.role + (preview ? previewId : '')} actor={actor} owner={owner} page={preview ? previewPage : segment}
     previewId={preview ? previewId : undefined} onLogout={logout} />;
 }

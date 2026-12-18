@@ -330,7 +330,7 @@ const policyFilters = { search: '', category: '', type: '', due: '' };
 const dueDateChoices = [['', 'Any due date'], ['soon', 'Next 30 days'], ['past', 'Past dates'], ['missing', 'No due date']];
 const policyPageSize = 10;
 
-function PolicyListing({ rows, clientFor, actionsFor }) {
+function PolicyListing({ rows, clientFor, actionsFor, onView }) {
   const columns = [
     ['Client', clientFor],
     ['Category', ({ data }) => data.policy_type],
@@ -356,11 +356,12 @@ function PolicyListing({ rows, clientFor, actionsFor }) {
 
   return <>
     <div className="portal-policy-desktop">
-      <Table headings={[...columns.map(([label]) => label), 'Actions']} scrollLabel="Policy listing" keepHeadings
+      <Table headings={[...columns.map(([label]) => label), 'Actions']} scrollLabel="Policy listing" keepHeadings onRowClick={onView}
         rows={listed.map(({ id, fields, actions }) => [id, [...fields.map(([, value]) => value), actions]])} empty={emptyMessage} />
     </div>
     <div className="portal-policy-mobile portal-cards">
-      {listed.length ? listed.map(({ id, fields, actions }) => <article className="portal-account-card" key={id}>
+      {listed.length ? listed.map(({ id, fields, actions }) => <article className="portal-account-card portal-row-link" key={id}
+        onClick={(event) => { if (!event.target.closest('button, a')) onView(id); }}>
         <Details entries={fields} />
         {actions}
       </article>) : <p className="portal-empty">{emptyMessage}</p>}
@@ -475,7 +476,7 @@ export function PolicyPage({ rows, page, account, member, admin, readonly, cover
       {filtersPanel}
     </PolicyOverview>}
     <Panel id="policy-listing" title="Policy Listing" action={listingSearch}>
-      <PolicyListing rows={displayedRows} clientFor={clientName} actionsFor={action} />
+      <PolicyListing rows={displayedRows} clientFor={clientName} actionsFor={action} onView={setViewId} />
       <Pager page={currentPage} setPage={setListingPage} total={selected.length} size={policyPageSize}
         showSinglePage itemLabel="policies" />
     </Panel>

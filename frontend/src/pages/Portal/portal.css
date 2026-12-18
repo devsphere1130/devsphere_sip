@@ -79,6 +79,8 @@
 .portal-workspace > :not(.portal-scope) { transition: opacity .18s ease; }
 .portal-workspace.is-refreshing > :not(.portal-scope) { opacity: .55; pointer-events: none; }
 .portal-main.portal-embedded { min-height: 0; padding: 0; background: transparent; }
+.portal .portal-updating { position: fixed; right: 18px; bottom: 18px; z-index: 5; padding: 7px 14px; border-radius: 999px;
+  background: var(--p-navy); color: #fff; font-size: 12px; font-weight: 650; box-shadow: 0 6px 18px #0d203f33; }
 .portal-mobile-menu, .portal-scrim { display: none !important; }
 .portal-heading, .portal-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .portal-heading h1 { margin-top: 5px; }
