@@ -9,6 +9,7 @@ from decimal import Decimal, localcontext
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import prefetch_related_objects
 from django.http import HttpResponse
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
@@ -94,12 +95,14 @@ def record_data(row, assignments, today=None, quotes=(), amfi_quote=None):
 
 
 def workspace_data(accounts, kinds, member=None):
-    rows = Record.objects.filter(account__in=accounts, kind__in=kinds).select_related('category', 'document').prefetch_related('transactions')
+    rows = Record.objects.filter(account__in=accounts, kind__in=kinds).select_related('category', 'document')
     docs = Document.objects.filter(account__in=accounts, kind__in=kinds)
     if member:
         rows = rows.filter(member=member)
         docs = docs.filter(member=member)
     rows = list(rows)
+    # Only investments have a ledger, so other pages skip this database query.
+    prefetch_related_objects([row for row in rows if row.kind == 'investment'], 'transactions')
     assignments = {}
     for row in rows:
         if row.assigned_goal_id:

@@ -1,0 +1,21 @@
+.page-loader { display: grid; gap: 18px; padding: 4px 0; animation: page-loader-in .2s ease .15s both; }
+.page-loader__label { display: flex; align-items: center; gap: 12px; margin: 0; color: #0d203f; font-size: 15px; font-weight: 650; }
+.page-loader__spinner { width: 24px; height: 24px; border: 3px solid #f0e2c4; border-top-color: #c49337; border-radius: 50%;
+  animation: page-loader-spin .8s linear infinite; }
+.page-loader__shapes { display: grid; gap: 18px; }
+.page-loader__cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.page-loader__card, .page-loader__panel { display: grid; gap: 14px; padding: 18px; border: 1px solid #e5e9f0; border-radius: 14px; background: #fff; }
+.page-loader__card { border-left: 3px solid #ead7ae; }
+.page-loader i, .page-loader b { display: block; height: 12px; border-radius: 6px;
+  background: linear-gradient(90deg, #edf0f5 25%, #f8f9fb 50%, #edf0f5 75%) 0 0 / 200% 100%; animation: page-loader-shine 1.4s linear infinite; }
+.page-loader__card i { width: 55%; }
+.page-loader__card b { width: 75%; height: 22px; }
+.page-loader__panel i { height: 18px; }
+.page-loader__panel i:first-child { width: 30%; }
+
+@keyframes page-loader-spin { to { transform: rotate(360deg); } }
+@keyframes page-loader-shine { to { background-position: -200% 0; } }
+/* Appears after a short pause so a fast page does not flash a loader. */
+@keyframes page-loader-in { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 900px) { .page-loader__cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .page-loader__spinner { animation-duration: 2.4s; } .page-loader i, .page-loader b { animation: none; } }

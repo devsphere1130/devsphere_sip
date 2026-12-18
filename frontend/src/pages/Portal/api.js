@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getAccessToken, refreshAccessToken, saveAdvisorSession } from '../../services/authService.js';
+import { clearAllPages } from '../../services/pageCache.js';
 
 const key = 'mns_portal_session';
 const http = axios.create({
@@ -15,7 +16,12 @@ export function hasPortalSession() {
   return Boolean(storedSession());
 }
 
+export function portalAccessToken() {
+  return storedSession()?.tokens.access;
+}
+
 export function clearPortalSession() {
+  clearAllPages();
   localStorage.removeItem(key);
   sessionStorage.removeItem(key);
 }

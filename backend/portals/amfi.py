@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime
+from functools import lru_cache
 from math import isfinite
 from threading import BoundedSemaphore
 from time import perf_counter
@@ -146,6 +147,7 @@ def parse_amfi_text_data(text: str) -> list[dict[str, Any]]:
     return records
 
 
+@lru_cache(maxsize=4096)  # The AMFI file has 14,000+ rows but only a few different dates.
 def nav_date(value):
     for pattern in ('%Y-%m-%d', '%d-%b-%Y', '%d-%m-%Y'):
         try:
