@@ -13,17 +13,24 @@ class PortalAccount(models.Model):
         FAMILY = 'family', 'Family Portal'
 
     name = models.CharField(max_length=160)
-    email = models.EmailField(unique=True)
-    username = models.SlugField(max_length=80, unique=True)
+    email = models.EmailField()
+    username = models.SlugField(max_length=80)
     password = models.CharField(max_length=128)
     role = models.CharField(max_length=10, choices=Role.choices)
     active = models.BooleanField(default=True)
     session_version = models.PositiveIntegerField(default=0)
     permissions = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Soft delete: the row and all its records stay, but the account is hidden and cannot sign in.
+    deleted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['name', 'id']
+        constraints = [
+            # Email and username stay unique among live accounts only, so a deleted client's details can be reused.
+            models.UniqueConstraint(fields=['email'], condition=models.Q(deleted_at__isnull=True), name='portalaccount_live_email'),
+            models.UniqueConstraint(fields=['username'], condition=models.Q(deleted_at__isnull=True), name='portalaccount_live_username'),
+        ]
 
 
 class PortalMember(models.Model):

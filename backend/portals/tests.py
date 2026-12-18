@@ -49,6 +49,41 @@ class PortalTests(APITestCase):
     def patch_account(self, account, changes):
         return self.client.patch(f'/api/portal/accounts/{account.id}/', changes, format='json')
 
+    def test_deleting_an_account_is_soft_and_blocks_sign_in(self):
+        client_token = self.login('client', self.individual.username)
+        self.request_as(self.login('admin', self.admin.email))
+        self.assertEqual(self.client.delete(f'/api/portal/accounts/{self.individual.id}/').status_code, 204)
+        # Hidden from the admin list, but the row and its history remain.
+        self.assertNotIn(self.individual.id, [row['id'] for row in self.get('accounts/').data])
+        self.assertEqual(self.get(f'accounts/{self.individual.id}/workspace/').status_code, 404)
+        stored = PortalAccount.objects.get(pk=self.individual.pk)
+        self.assertIsNotNone(stored.deleted_at)
+        self.assertFalse(stored.active)
+        # The deleted client can no longer sign in, and an earlier session stops working.
+        self.client.credentials()
+        self.assertEqual(self.client.post('/api/portal/login/', {
+            'role': 'client', 'identifier': self.individual.username, 'password': self.password,
+        }, format='json').status_code, 401)
+        self.request_as(client_token)
+        self.assertEqual(self.get('session/').status_code, 401)
+        # Its email and username can be used again for a new account.
+        self.request_as(self.login('admin', self.admin.email))
+        again = self.post('accounts/', {
+            'name': 'Example Client Again', 'email': self.individual.email, 'username': self.individual.username,
+            'password': 'Another!Pass-123', 'role': 'client', 'permissions': ['dashboard'],
+        })
+        self.assertEqual(again.status_code, 201, again.data)
+
+    def test_a_database_behind_the_code_returns_json_not_a_crash_page(self):
+        from django.db.utils import ProgrammingError
+        self.request_as(self.login('admin', self.admin.email))
+        with patch('portals.views.AccountList.get', side_effect=ProgrammingError('column deleted_at does not exist')):
+            response = self.get('accounts/')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response['Content-Type'], 'application/json')
+        self.assertIn('migrations', response.data['detail'])
+        self.assertNotIn('deleted_at', response.data['detail'])
+
     def test_sessions_and_portal_permissions_are_isolated(self):
         family_token = self.login('family', self.family.username)
         self.request_as(family_token)

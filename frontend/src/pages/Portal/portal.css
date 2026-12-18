@@ -301,6 +301,8 @@
 .portal-holding-table .portal-table-wrap:focus-visible { outline: 2px solid #816023; outline-offset: 2px; }
 .portal-holding-gain { color: var(--p-green); }
 .portal-holding-loss { color: var(--p-red); }
+/* Keep the minus sign and the amount on one line in narrow table cells. */
+.portal-signed, .portal-holding-gain, .portal-holding-loss { white-space: nowrap; }
 .portal-holding-table input {
   width: 115px; min-height: 36px; padding: 7px; color: var(--p-ink); border: 1px solid var(--p-line); border-radius: 6px;
 }
@@ -439,3 +441,26 @@
   .portal-assigned-pies > li > .portal-actions { grid-column: 1 / -1; }
   .portal-fund-donut { width: 80px; height: 80px; }
 }
+
+/* PDF extraction progress: a bar with the percentage beside it. */
+.portal-progress { display: flex; align-items: center; gap: 12px; }
+.portal-progress__track { flex: 1; height: 10px; border-radius: 999px; background: var(--p-gold-soft); overflow: hidden; }
+.portal-progress__bar { height: 100%; border-radius: 999px; background: var(--p-gold); transition: width .25s ease; }
+.portal-progress strong { min-width: 3.5ch; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Select-style trigger that opens a rounded list (see DropdownSelect). */
+.portal-dropdown { position: relative; }
+.portal .portal-dropdown-trigger { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 40px; padding: 8px 12px; text-align: left; font-weight: 400; background: #fff; }
+.portal-dropdown-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.portal-dropdown-trigger > svg { flex: none; color: var(--p-muted); }
+.portal-dropdown .portal-account-filter-menu { max-height: 260px; overflow-y: auto; }
+.portal-dropdown .portal-account-dropdown .portal-account-result { flex-wrap: nowrap; }
+
+/* Category list text is regular weight, like the client list (it was inheriting the bold button style). */
+.portal .portal-dropdown .portal-account-dropdown .portal-account-result { font-weight: 400; }
+.portal .portal-dropdown-trigger > span { font-weight: 400; }
+
+/* Client, Category and Search share one row; their boxes line up on the bottom edge. */
+.portal .portal-investment-listing-search { align-items: flex-end; justify-content: flex-end; gap: 12px; }
+.portal .portal-investment-listing-search > .portal-account-filter { width: min(340px, 42vw); }

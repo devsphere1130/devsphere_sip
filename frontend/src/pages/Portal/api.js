@@ -22,7 +22,10 @@ export function clearPortalSession() {
 
 function errorText(data) {
   if (!data || typeof data !== 'object') {
-    return typeof data === 'string' ? data : 'Unable to reach the portal server.';
+    // A server crash can return a whole HTML error page; never show that to the user.
+    if (typeof data === 'string' && !/<\s*(?:!doctype|html|head|body)/i.test(data)) return data;
+    return typeof data === 'string' ? 'The server hit a problem. Please try again, or contact support if it continues.'
+      : 'Unable to reach the portal server.';
   }
   if (Array.isArray(data)) return data.map(errorText).join(' ');
   return Object.entries(data).map(([field, value]) => (

@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useId, useRef, useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 
 export function Heading({ label, title, description, children }) {
@@ -24,7 +24,7 @@ export function changeTone(value) {
 }
 
 export function Signed({ value, children }) {
-  return <span className={changeTone(value)}>{children}</span>;
+  return <span className={['portal-signed', changeTone(value)].filter(Boolean).join(' ')}>{children}</span>;
 }
 
 // A fourth item, `change`, is the signed number that colours the value as a profit or loss.
@@ -85,6 +85,64 @@ export function Select({ label, choices, ...props }) {
   return <Field label={label}><select {...props}>{choices.map(([value, name]) => (
     <option key={value} value={value}>{name}</option>
   ))}</select></Field>;
+}
+
+// A select that opens a rounded list like the client search dropdown. `choices` is [[value, label], ...] and
+// onChange receives the chosen value.
+export function DropdownSelect({ label, choices, value, onChange, disabled = false }) {
+  const listId = useId();
+  const root = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const current = choices.find(([item]) => String(item) === String(value));
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (event) => { if (!root.current?.contains(event.target)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+
+  function choose(item) {
+    onChange(item);
+    setOpen(false);
+  }
+
+  function onKeyDown(event) {
+    if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActive(Math.max(0, choices.findIndex(([item]) => String(item) === String(value))));
+      } else {
+        const last = choices.length - 1;
+        setActive((index) => event.key === 'ArrowDown' ? Math.min(index + 1, last) : index <= 0 ? last : index - 1);
+      }
+    } else if ((event.key === 'Enter' || event.key === ' ') && open && active >= 0) {
+      event.preventDefault();
+      choose(choices[active][0]);
+    }
+  }
+
+  // Not a <label>: a click on a list item would otherwise also click the trigger and reopen the list.
+  return <div className="portal-field"><span>{label}</span><div className="portal-dropdown" ref={root}>
+    <button type="button" className="portal-dropdown-trigger" role="combobox" aria-haspopup="listbox"
+      aria-expanded={open} aria-controls={open ? listId : undefined} disabled={disabled}
+      onClick={() => { setOpen(!open); setActive(-1); }} onKeyDown={onKeyDown}>
+      <span>{current ? current[1] : ''}</span><ChevronDown size={16} aria-hidden="true" />
+    </button>
+    {open && <div className="portal-account-filter-menu">
+      <ul className="portal-account-results portal-account-dropdown" id={listId} role="listbox">
+        {choices.map(([item, name], index) => <li key={item} className="portal-account-result" role="option"
+          aria-selected={active === index}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(item)}>{name}</li>)}
+      </ul>
+    </div>}
+  </div></div>;
 }
 
 export function Badge({ children, tone = '' }) {

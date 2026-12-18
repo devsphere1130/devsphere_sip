@@ -40,7 +40,7 @@ def principal(token):
         ).first()
     else:
         actor = PortalAccount.objects.filter(
-            pk=token.get('sub_id'), role=token.get('role'), active=True,
+            pk=token.get('sub_id'), role=token.get('role'), active=True, deleted_at__isnull=True,
         ).first()
     if actor is None or not constant_time_compare(token.get('credentials', ''), credential_signature(actor)):
         raise AuthenticationFailed('Please sign in to the portal again.')
@@ -104,7 +104,7 @@ class PortalLogin(APIView):
             if admin:
                 candidates.append(('admin', admin))
         if role in (None, 'client', 'family'):
-            accounts = PortalAccount.objects.filter(Q(email=identifier) | Q(username=identifier), active=True)
+            accounts = PortalAccount.objects.filter(Q(email=identifier) | Q(username=identifier), active=True, deleted_at__isnull=True)
             if role is not None:
                 accounts = accounts.filter(role=role)
             candidates.extend((account.role, account) for account in accounts)

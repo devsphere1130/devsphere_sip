@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileText, Plus, Search, TrendingUp, UserCheck, Users } from 'lucide-react';
-import { AccountTypeBadge, Badge, ErrorText, Field, PasswordInput, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
+import { AccountTypeBadge, Badge, DropdownSelect, ErrorText, Field, PasswordInput, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
 import { ADMIN_PATH, ALL_PERMISSIONS, MODULES, MODULE_PAGES, RELATIONSHIPS, moduleCount, add, annualPremium, dateLabel, investedAmount, memberName, money, options, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
 import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage, useHoldingValuations } from './Portfolio.jsx';
-import { AccountPicker } from './AccountPicker.jsx';
+import { AccountPicker, SearchAccountPicker } from './AccountPicker.jsx';
 import { HoldingsWorkspace } from './HoldingsWorkspace.jsx';
 import { GoalsPage, InvestmentDashboard, InvestmentDetail, InvestmentTable } from './Investments.jsx';
 import { FundPage, isMutualFund } from './FundPage.jsx';
@@ -66,7 +66,36 @@ function MemberFields({ value, onChange }) {
 
 const memberPayload = ({ id, ...row }) => ({ ...row, birth_date: row.birth_date || null });
 
+// Shown once after an account is created or its password is changed, so the login can be copied and shared.
+function LoginDetails({ details, onDone }) {
+  const [copied, setCopied] = useState('');
+  const text = ['Portal login', 'Name: ' + details.name, 'Email: ' + details.email,
+    'Username: ' + details.username, 'Password: ' + details.password].join('\n');
+  async function copy(value, label) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+    } catch {
+      setCopied('Copy failed. Select the text and copy it manually.');
+    }
+  }
+  return <div className="portal-form">
+    <p>The account was saved. The password is shown only now, so copy the login details before you close this window.</p>
+    <dl className="portal-details">
+      {[['Name', details.name], ['Email', details.email], ['Username', details.username], ['Password', details.password]]
+        .map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}
+          {' '}<button type="button" onClick={() => copy(value, label + ' copied')}>Copy</button></dd></div>)}
+    </dl>
+    <p role="status">{copied}</p>
+    <div className="portal-actions">
+      <button type="button" className="portal-primary" onClick={() => copy(text, 'Login details copied')}>Copy all login details</button>
+      <button type="button" onClick={onDone}>Done</button>
+    </div>
+  </div>;
+}
+
 function AccountEditor({ account, role, onClose, onSaved }) {
+  const [saved, setSaved] = useState(null);
   const [permissions, setPermissions] = useState(account?.permissions ?? ALL_PERMISSIONS);
   const [members, setMembers] = useState([blankMember]);
   const [error, setError] = useState('');
@@ -84,13 +113,18 @@ function AccountEditor({ account, role, onClose, onSaved }) {
       const result = await portalRequest(account ? 'accounts/' + account.id + '/' : 'accounts/', {
         method: account ? 'PATCH' : 'POST', data,
       });
-      onSaved(result);
+      await successAlert(account ? 'Account updated' : family ? 'Family account created' : 'Account created', data.name);
+      if (data.password) setSaved({ result, details: { name: data.name, email: data.email, username: data.username, password: data.password } });
+      else onSaved(result);
     } catch (failure) {
       setError(failure.message);
     } finally {
       setBusy(false);
     }
   }
+  if (saved) return <Modal title="Login details" onClose={() => onSaved(saved.result)}>
+    <LoginDetails details={saved.details} onDone={() => onSaved(saved.result)} />
+  </Modal>;
   return <Modal title={account ? (family ? 'Edit Family Login' : 'Edit Individual / Credentials')
     : family ? 'Create Family Account' : 'Add Individual'} onClose={onClose}>
     <form className="portal-form" onSubmit={submit}>
@@ -130,6 +164,7 @@ function MemberEditor({ account, member, onClose, onSaved }) {
       await portalRequest('accounts/' + account.id + '/members/' + (member ? member.id + '/' : ''), {
         method: 'POST', data: memberPayload(value),
       });
+      await successAlert(member ? 'Family member updated' : 'Family member added', value.name);
       onSaved();
     } catch (failure) {
       setError(failure.message);
@@ -281,10 +316,11 @@ function AdminDashboard({ accounts, workspace, onAdd, onPermissions, openDocumen
   </div>;
 }
 
-function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions, onFamily }) {
-  const [search, setSearch] = useState('');
+function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions, onFamily, onDelete }) {
+  const [picked, setPicked] = useState('');
   const matches = accounts.filter((row) => (row.role === 'family') === family);
-  const display = matches.filter((row) => [row.name, row.email, row.username].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())));
+  // Everything is listed until a client is chosen from the search dropdown.
+  const display = picked ? matches.filter((row) => String(row.id) === picked) : matches;
   const familyIds = new Set(matches.map((row) => row.id));
   const familyAssets = workspace.records.filter((row) => familyIds.has(row.account));
   const holdings = recordsOf(workspace.records, 'holding');
@@ -315,12 +351,15 @@ function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions
       <button className={!family ? 'portal-gold' : ''} onClick={() => go('clients')}>Individual Clients</button>
       <button className={family ? 'portal-gold' : ''} onClick={() => go('families')}>Family Accounts</button>
     </div>
-    {family && <Metrics items={[
+    <Metrics items={family ? [
       ['Family Accounts', matches.length], ['Total Members', add(matches, (row) => row.members.length)],
       ['MF Holdings', recordsOf(familyAssets, 'holding').length], ['Insurance Policies', recordsOf(familyAssets, 'policy').length],
-    ]} />}
-    <Panel><Field label={family ? 'Search family accounts' : 'Search individual clients'} type="search" value={search}
-      onChange={(event) => setSearch(event.target.value)} /></Panel>
+    ] : [
+      ['Individual Clients', matches.length], ['MF Holdings', recordsOf(familyAssets, 'holding').length],
+      ['Insurance Policies', recordsOf(familyAssets, 'policy').length], ['Investments', recordsOf(familyAssets, 'investment').length],
+    ]} />
+    <Panel><SearchAccountPicker all accounts={matches} selected={picked}
+      label={family ? 'Search family accounts' : 'Search individual clients'} setSelected={setPicked} /></Panel>
     {!display.length && <p className="portal-empty">No matching accounts.</p>}
     <div className="portal-cards">{display.map((row) => {
       const assets = workspace.records.filter((asset) => asset.account === row.id);
@@ -339,6 +378,7 @@ function Accounts({ family, accounts, workspace, go, open, toggle, onPermissions
           <button onClick={() => open(row, row.role)}>{family ? 'Edit Family Login' : 'Edit / Credentials'}</button>
           <button onClick={() => onPermissions(row)}>Permissions</button>
           <button onClick={() => toggle(row)}>{row.active ? 'Disable' : 'Enable'}</button>
+          <button className="portal-danger" onClick={() => onDelete(row)}>Delete</button>
         </div>
       </article>;
     })}</div>
@@ -358,6 +398,7 @@ function PermissionEditor({ account, reload }) {
     try {
       await portalRequest(prefixFor(account), { method: 'PATCH', data: { permissions } });
       setNotice('Permissions saved.');
+      await successAlert('Permissions updated', account.name);
       reload();
     } catch (failure) {
       setError(failure.message);
@@ -537,6 +578,20 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     }
   }
 
+  // Soft delete: the account disappears from the portal and cannot sign in; its records stay in the database.
+  async function deleteAccount(row) {
+    if (!await confirmAction('Delete ' + row.name + '?',
+      'This client will be removed from the portal and can no longer sign in. Their records are kept.', 'Delete')) return;
+    try {
+      await portalRequest(prefixFor(row), { method: 'DELETE' });
+      if (String(selected) === String(row.id)) setSelected('');
+      await successAlert('Account deleted', row.name);
+      reload();
+    } catch (failure) {
+      await errorAlert(failure.message);
+    }
+  }
+
   async function adminDelete(path, name = 'Record') {
     try {
       await portalRequest(path, { method: 'DELETE' });
@@ -583,7 +638,7 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     case 'clients':
     case 'families':
       content = <Accounts key={page} family={page === 'families'} accounts={accounts} workspace={workspace} go={go}
-        open={openAccount} toggle={changeAccount} onPermissions={(row) => goAccount(row, 'permissions')} onFamily={(row) => goAccount(row, 'family-detail')} />;
+        open={openAccount} toggle={changeAccount} onDelete={deleteAccount} onPermissions={(row) => goAccount(row, 'permissions')} onFamily={(row) => goAccount(row, 'family-detail')} />;
       break;
     case 'family-detail':
       content = account?.role === 'family'
@@ -595,8 +650,18 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
     case 'permissions':
       content = <>
         <Heading label="Access Control" title="Module Permissions" description="Choose which modules each account can access." />
-        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} /></Panel>
-        {account && <PermissionEditor key={account.id} account={account} reload={reload} />}
+        <Panel><AccountPicker accounts={accounts} selected={selected} setSelected={setSelected} all searchInsideDropdown /></Panel>
+        {account ? <PermissionEditor key={account.id} account={account} reload={reload} />
+          : <Panel title={'All Clients (' + accounts.length + ')'}>
+            <Table headings={['Client', 'Type', 'Email', 'Modules', 'Status', 'Actions']} empty="No portal accounts yet."
+              rows={accounts.map((row) => [row.id, [
+                <><strong>{row.name}</strong><small>{row.username}</small></>,
+                row.role === 'family' ? 'Family' : 'Individual', row.email,
+                moduleCount(row.permissions) + ' of ' + MODULES.length,
+                <Badge tone={row.active ? 'green' : 'red'}>{row.active ? 'Active' : 'Disabled'}</Badge>,
+                <button onClick={() => setSelected(String(row.id))}>Edit permissions</button>,
+              ]])} />
+          </Panel>}
       </>;
       break;
     case 'documents':
@@ -641,7 +706,7 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
       if (fund) {
         content = <FundPage row={fund} account={byId(fund.account)} prefix={'accounts/' + fund.account + '/'} canEdit
           label="Administration" backLabel="Back to investments" onBack={() => setFundId(null)}
-          onUpload={uploadInvestmentStatement} onDetails={setDetail}
+          onUpload={uploadInvestmentStatement} onDetails={setDetail} onChanged={reload}
           goal={recordsOf(records, 'goal').find((goal) => goal.id === fund.assigned_goal)}
           onOpenGoal={(id) => go('investments-goals?goal=' + id)} />;
         break;
@@ -660,13 +725,16 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         (currentInvestmentPage - 1) * investmentPageSize, currentInvestmentPage * investmentPageSize,
       );
       const investmentSummary = selected ? workspace.investment_summary?.accounts?.[selected] : workspace.investment_summary;
+      // Client, category and search share one row on the right of the title, boxes aligned on the bottom edge.
       const investmentSearchControl = <div className="portal-actions portal-investment-listing-search">
-        <Field label="Category"><select value={investmentCategory} onChange={(event) => {
-          setInvestmentCategory(event.target.value); setInvestmentPage(1);
-        }}>
-          <option value="">All categories</option>
-          {investmentCategories.map((category) => <option key={category}>{category}</option>)}
-        </select></Field>
+        <AccountPicker accounts={accounts} selected={selected} setSelected={(value) => {
+          setSelected(value);
+          setInvestmentSearch('');
+          setInvestmentPage(1);
+        }} all searchInsideDropdown />
+        <DropdownSelect label="Category" value={investmentCategory}
+          choices={[['', 'All categories'], ...investmentCategories.map((category) => [category, category])]}
+          onChange={(next) => { setInvestmentCategory(next); setInvestmentPage(1); }} />
         <Field label="Search investments"><span className="portal-search-input">
           <Search size={16} aria-hidden="true" />
           <input type="search" placeholder="Name, owner, category, or institution" value={investmentSearch}
@@ -690,11 +758,6 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
           ['Categories', new Set(investments.map((row) => row.category)).size],
         ]} />
         <Panel title="Investment Listing" action={investmentSearchControl}>
-          <AccountPicker accounts={accounts} selected={selected} setSelected={(value) => {
-            setSelected(value);
-            setInvestmentSearch('');
-            setInvestmentPage(1);
-          }} all searchInsideDropdown />
           <InvestmentTable rows={displayedInvestments} showOwner listing owner={ownerName}
             onView={(row) => isMutualFund(row) ? setFundId(row.id) : setDetail(row)}
             onEdit={(row) => setModal({ account: byId(row.account), row, kind: 'investment', type: 'record' })}

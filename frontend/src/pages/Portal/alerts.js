@@ -39,8 +39,10 @@ export function successAlert(title, text) {
     title,
     text,
     icon: 'success',
-    confirmButtonText: 'OK',
-    confirmButtonColor: confirmColor,
+    // Closes by itself after a second, so no click is needed. Clicking outside or pressing Escape also closes it.
+    timer: 1000,
+    timerProgressBar: true,
+    showConfirmButton: false,
   });
 }
 

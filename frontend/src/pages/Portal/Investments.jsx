@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { successAlert } from './alerts.js';
 import { Link, useSearchParams } from 'react-router-dom';
 import { portalRequest } from './api.js';
-import { Badge, Bars, Donut, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Signed, Table } from './components.jsx';
+import { Badge, Bars, Donut, DropdownSelect, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Signed, Table } from './components.jsx';
 import { Details } from './Portfolio.jsx';
 import { FundPage, isMutualFund } from './FundPage.jsx';
 import { AssignedInvestmentPies, GoalTrendChart, goalPoints } from './GoalChart.jsx';
@@ -183,7 +184,7 @@ function filterInvestments(rows, filters) {
 }
 
 export function InvestmentManagement({ rows, categories, account, onEdit, onUpload, onUploadInvestment, onDelete, summary,
-  prefix = '', canEditTransactions = false, goals = [], onOpenGoal }) {
+  prefix = '', canEditTransactions = false, goals = [], onOpenGoal, onTransactionsChanged }) {
   const [filters, setFilters] = useState(listingDefaults);
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState(null);
@@ -205,7 +206,7 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
     return <>
       <FundPage row={fund} account={account} prefix={prefix} canEdit={canEditTransactions} label="Investment Management"
         backLabel="Back to investments" onBack={() => setFundId(null)} onUpload={onUploadInvestment} onDetails={setDetail}
-        goal={goals.find((goal) => goal.id === fund.assigned_goal)} onOpenGoal={onOpenGoal} />
+        goal={goals.find((goal) => goal.id === fund.assigned_goal)} onOpenGoal={onOpenGoal} onChanged={onTransactionsChanged} />
       {detailModal}
     </>;
   }
@@ -222,7 +223,8 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
     <Panel title="Investment Listing">
       <div className="portal-actions">
         <Field label="Search investments" type="search" {...set('search')} />
-        <Select label="Category" choices={options(['All', ...names])} {...set('category')} />
+        <DropdownSelect label="Category" choices={options(['All', ...names])} value={filters.category}
+          onChange={(next) => { setFilters({ ...filters, category: next }); setPage(1); }} />
         <Select label="Sort" choices={[[ 'newest', 'Recently updated' ], ['value', 'Highest value'], ['name', 'Name']]} {...set('sort')} />
         <Select label="Source" choices={options(['All', 'Manual entry', 'PDF import'])} {...set('source')} />
         <Field label="From date" type="date" {...set('from')} /><Field label="To date" type="date" {...set('to')} />
@@ -278,6 +280,7 @@ function GoalDetails({ goal, investments, account, path, prefix, canEditTransact
     setError('');
     try {
       await portalRequest(path, { method: 'POST', data: { investments: selected } });
+      await successAlert('Investments assigned to goal');
       setAssigning(false);
       setSelected([]);
       setVersion((value) => value + 1);
@@ -306,7 +309,7 @@ function GoalDetails({ goal, investments, account, path, prefix, canEditTransact
     return <>
       <FundPage row={fund} account={account} prefix={prefix} canEdit={canEditTransactions} label={label}
         backLabel={'Back to ' + goal.data.name} goal={goal} onBack={() => setFundId(null)}
-        onUpload={onUploadInvestment} onDetails={(row) => setInvestmentId(row.id)} />
+        onUpload={onUploadInvestment} onDetails={(row) => setInvestmentId(row.id)} onChanged={onAssigned} />
       {detailModal}
     </>;
   }

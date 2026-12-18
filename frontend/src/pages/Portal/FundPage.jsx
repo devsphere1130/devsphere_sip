@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Target } from 'lucide-react';
 import { portalRequest } from './api.js';
-import { confirmDelete } from './alerts.js';
+import { confirmDelete, successAlert } from './alerts.js';
 import { ErrorText, Field, Heading, Metrics, Modal, Panel, Select, Table } from './components.jsx';
 import { dateLabel, memberName, money } from './data.js';
 import { formatNav, valuationMoney } from './valuation.js';
@@ -48,7 +48,9 @@ function TransactionForm({ path, entry, latestNav, onSaved, onClose }) {
     setSaving(true);
     setError('');
     try {
-      onSaved(await portalRequest(entry ? path + entry.id + '/' : path, { method: entry ? 'PUT' : 'POST', data: values }));
+      const saved = await portalRequest(entry ? path + entry.id + '/' : path, { method: entry ? 'PUT' : 'POST', data: values });
+      await successAlert(entry ? 'Transaction updated' : 'Transaction added', values.description || values.date);
+      onSaved(saved);
     } catch (failure) {
       setError(failure.message);
       setSaving(false);
@@ -81,7 +83,7 @@ function TransactionForm({ path, entry, latestNav, onSaved, onClose }) {
 
 // A mutual fund's own page: units and value from the statement plus later transactions, and the transaction history.
 export function FundPage({ row, account, prefix = '', canEdit = false, label, backLabel = 'Back', goal,
-  onBack, onUpload, onDetails, onOpenGoal }) {
+  onBack, onUpload, onDetails, onOpenGoal, onChanged }) {
   const path = prefix + 'records/investment/' + row.id + '/transactions/';
   const [ledger, setLedger] = useState(null);
   const [error, setError] = useState('');
@@ -105,6 +107,8 @@ export function FundPage({ row, account, prefix = '', canEdit = false, label, ba
     setError('');
     try {
       setLedger(await portalRequest(path + item.id + '/', { method: 'DELETE' }));
+      await successAlert('Deleted successfully', item.type_label);
+      onChanged?.();
     } catch (failure) {
       setError(failure.message);
     }
@@ -186,6 +190,6 @@ export function FundPage({ row, account, prefix = '', canEdit = false, label, ba
     </Panel>
     {(adding || editing) && <TransactionForm key={editing?.id ?? 'new'} path={path} entry={editing} latestNav={latestNav}
       onClose={() => { setAdding(false); setEditing(null); }}
-      onSaved={(result) => { setLedger(result); setAdding(false); setEditing(null); }} />}
+      onSaved={(result) => { setLedger(result); setAdding(false); setEditing(null); onChanged?.(); }} />}
   </>;
 }

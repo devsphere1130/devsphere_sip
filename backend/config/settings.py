@@ -111,6 +111,7 @@ else:
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': ('rest_framework_simplejwt.authentication.JWTAuthentication',),
     'DEFAULT_PERMISSION_CLASSES': ('rest_framework.permissions.IsAuthenticated',),
+    'EXCEPTION_HANDLER': 'portals.errors.portal_exception_handler',
     'DEFAULT_THROTTLE_RATES': {
         'fund_read': '120/min',
         'fund_analysis': '30/min',

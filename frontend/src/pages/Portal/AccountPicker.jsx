@@ -65,6 +65,8 @@ export function SearchAccountPicker({ accounts, selected, setSelected, label = '
         onChange={(event) => {
           setQuery(event.target.value);
           if (!all) setSelected('');
+          // Clearing the search puts the filter back to All Clients.
+          else if (!event.target.value.trim() && selected) setSelected('');
           setSearching(true);
           setActive(-1);
         }}

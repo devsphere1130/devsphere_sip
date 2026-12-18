@@ -1,5 +1,6 @@
 import { isPolicyStatusDetail } from './recordSchemas.js';
 import { useEffect, useState } from 'react';
+import { successAlert } from './alerts.js';
 import { Search } from 'lucide-react';
 import { Badge, Bars, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
 import { POLICY_GROUP_LABELS, POLICY_TYPES, add, annualPremium, dateLabel, detailEntries, holdingChange, latestValue, localDateKey, memberName, nextPremiumDue, PREMIUM_DUE_NOTE, money, policyGroup, recordsOf, statementValue, toCalendarDate } from './data.js';
@@ -89,14 +90,10 @@ export function useHoldingValuations(rows, { account, admin, member, preview }) 
 }
 
 function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload, ownerFor }) {
-  const { valued, current, refreshQuotes } = useHoldingValuations(rows, { account, admin, member, preview });
+  const { valued, current } = useHoldingValuations(rows, { account, admin, member, preview });
   const missingStatementNav = valued.filter((row) => !(row.data.statement_nav > 0)).length;
   const missingLatestNav = valued.filter((row) => !(row.data.latest_nav > 0)).length;
-  return <Panel title={'Holdings · ' + rows.length + (rows.length === 1 ? ' scheme' : ' schemes')}
-    action={rows.length > 0 && <div className="portal-actions">
-      {missingStatementNav > 0 && openUpload && <button onClick={openUpload}>Upload CAS for Statement NAV</button>}
-      <button onClick={refreshQuotes} disabled={!current}>Refresh Latest NAV</button>
-    </div>}>
+  return <Panel title={'Holdings · ' + rows.length + (rows.length === 1 ? ' scheme' : ' schemes')}>
     {missingStatementNav > 0 && <p>{missingStatementNav} {missingStatementNav === 1 ? 'holding is' : 'holdings are'} missing Statement NAV.
       {openUpload && ' Upload the original CAS PDF to update these holdings.'}</p>}
     {rows.length > 0 && (!current ? <p role="status">Looking up Latest NAV by ISIN…</p>
@@ -304,6 +301,7 @@ function CoveragePanel({ row, member, readonly, policies, onSaved }) {
     setError('');
     try {
       await portalRequest('records/coverage/', { method: 'POST', data: { member, data: values } });
+      await successAlert('Coverage updated');
       onSaved();
     } catch (failure) {
       setError(failure.message);
