@@ -3,7 +3,7 @@ import { FileText, UserRound, Users } from 'lucide-react';
 import { AccountTypeBadge, Badge, Field, Modal, Panel, Select, Table } from './components.jsx';
 import { dateLabel, memberName } from './data.js';
 import { HoldingPage } from './Portfolio.jsx';
-import { SearchAccountPicker } from './AccountPicker.jsx';
+import { AccountPicker, SearchAccountPicker } from './AccountPicker.jsx';
 import { UploadForm } from './RecordForms.jsx';
 import './holdings.css';
 
@@ -90,7 +90,8 @@ export function HoldingsWorkspace({ accounts, account, onSelectAccount, rows, do
     {choosingAccount && <Modal title="Choose account for MF CAS upload" onClose={() => setChoosingAccount(false)}>
       <div className="portal-form">
         {uploadAccounts.length > 0 ? <>
-          <SearchAccountPicker accounts={uploadAccounts} selected={uploadAccountId} setSelected={setUploadAccountId} />
+          <p>Choose the client account for this statement. Search by client name, email, or ID.</p>
+          <AccountPicker accounts={uploadAccounts} selected={uploadAccountId} setSelected={setUploadAccountId} autoSelectSingle inlineOptions />
           <div className="portal-actions">
             <button type="button" className="portal-primary" disabled={!uploadAccount} onClick={continueUpload}>
               Continue to Upload MF CAS PDF

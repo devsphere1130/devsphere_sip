@@ -1,6 +1,16 @@
 import { forwardRef, useEffect, useId, useRef, useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, Pencil, Trash2 } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+
+// View / Edit / Delete for one table row, as a single line of icon buttons. Each shows only when its handler is given.
+export function RowActions({ name, onView, onEdit, onDelete }) {
+  const actions = [['View', Eye, onView], ['Edit', Pencil, onEdit], ['Delete', Trash2, onDelete]];
+  return <div className="portal-row-actions">
+    {actions.map(([label, Icon, run]) => run && <button type="button" key={label} title={label}
+      className={'portal-row-action portal-row-action--' + label.toLowerCase()}
+      aria-label={name ? label + ' ' + name : label} onClick={run}><Icon size={16} aria-hidden="true" /></button>)}
+  </div>;
+}
 
 export function Heading({ label, title, description, children }) {
   return <header className="portal-heading">
@@ -24,7 +34,7 @@ export function changeTone(value) {
 }
 
 export function Signed({ value, children }) {
-  return <span className={changeTone(value)}>{children}</span>;
+  return <span className={['portal-signed', changeTone(value)].filter(Boolean).join(' ')}>{children}</span>;
 }
 
 // A fourth item, `change`, is the signed number that colours the value as a profit or loss.
@@ -57,7 +67,7 @@ export function Table({ headings, rows = [], empty = 'No records found.', scroll
         ? visibleRows.map(([key, cells]) => <tr key={key} className={onRowClick ? 'portal-row-link' : undefined}
           onClick={onRowClick ? (event) => {
             if (!event.target.closest('button, a, input, select, textarea, label')) onRowClick(key);
-          } : undefined}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)
+          } : undefined}>{cells.map((cell, index) => <td key={headings[index]} data-label={headings[index]}>{cell}</td>)}</tr>)
         : <tr><td className="portal-table-empty" colSpan={headings.length}>{empty}</td></tr>}
       </tbody>
     </table></div>
@@ -85,6 +95,64 @@ export function Select({ label, choices, ...props }) {
   return <Field label={label}><select {...props}>{choices.map(([value, name]) => (
     <option key={value} value={value}>{name}</option>
   ))}</select></Field>;
+}
+
+// A select that opens a rounded list like the client search dropdown. `choices` is [[value, label], ...] and
+// onChange receives the chosen value.
+export function DropdownSelect({ label, choices, value, onChange, disabled = false }) {
+  const listId = useId();
+  const root = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const current = choices.find(([item]) => String(item) === String(value));
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (event) => { if (!root.current?.contains(event.target)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+
+  function choose(item) {
+    onChange(item);
+    setOpen(false);
+  }
+
+  function onKeyDown(event) {
+    if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActive(Math.max(0, choices.findIndex(([item]) => String(item) === String(value))));
+      } else {
+        const last = choices.length - 1;
+        setActive((index) => event.key === 'ArrowDown' ? Math.min(index + 1, last) : index <= 0 ? last : index - 1);
+      }
+    } else if ((event.key === 'Enter' || event.key === ' ') && open && active >= 0) {
+      event.preventDefault();
+      choose(choices[active][0]);
+    }
+  }
+
+  // Not a <label>: a click on a list item would otherwise also click the trigger and reopen the list.
+  return <div className="portal-field"><span>{label}</span><div className="portal-dropdown" ref={root}>
+    <button type="button" className="portal-dropdown-trigger" role="combobox" aria-haspopup="listbox"
+      aria-expanded={open} aria-controls={open ? listId : undefined} disabled={disabled}
+      onClick={() => { setOpen(!open); setActive(-1); }} onKeyDown={onKeyDown}>
+      <span>{current ? current[1] : ''}</span><ChevronDown size={16} aria-hidden="true" />
+    </button>
+    {open && <div className="portal-account-filter-menu">
+      <ul className="portal-account-results portal-account-dropdown" id={listId} role="listbox">
+        {choices.map(([item, name], index) => <li key={item} className="portal-account-result" role="option"
+          aria-selected={active === index}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(item)}>{name}</li>)}
+      </ul>
+    </div>}
+  </div></div>;
 }
 
 export function Badge({ children, tone = '' }) {
@@ -184,7 +252,7 @@ export function Donut({ title, rows, currency = true, progress, remaining, cente
         <PieChart>
           <Pie data={data} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="92%" startAngle={90} endAngle={-270}
             stroke="#fff" strokeWidth={2} isAnimationActive={false}>
-            {data.map(({ name }, index) => <Cell key={name} fill={colorAt(index)} />)}
+            {data.map(({ name }, index) => <Cell key={index + name} fill={colorAt(index)} />)}
           </Pie>
           <Tooltip formatter={(amount, name) => [format(amount) + ' · ' + share(amount) + '%', name]} />
         </PieChart>
@@ -192,7 +260,7 @@ export function Donut({ title, rows, currency = true, progress, remaining, cente
       {progress && <strong className="portal-donut-center">{progress.label ?? share(slices[0]?.[1] ?? 0) + '%'}</strong>}
       {!progress && center && <strong className="portal-donut-center">{center}</strong>}
     </div>
-    <ul className="portal-donut-legend">{slices.map(([name, amount], index) => <li key={name}>
+    <ul className="portal-donut-legend">{slices.map(([name, amount], index) => <li key={index + name}>
       <span className="portal-donut-dot" style={{ backgroundColor: colorAt(index) }} aria-hidden="true" />
       <span>{name}</span><strong>{format(amount)}</strong><small>{share(amount)}%</small>
     </li>)}

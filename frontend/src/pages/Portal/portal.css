@@ -73,7 +73,8 @@
 .portal-sidebar footer strong { font-size: 13px; }
 .portal-sidebar footer small { color: #c3cde0; }
 .portal-sidebar footer button { margin-top: 6px; justify-content: flex-start; font-size: 13px; }
-.portal-main { max-width: 1580px; width: 100%; padding: 29px clamp(16px, 3vw, 38px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
+/* Pages use the full width of the screen, like the admin layout. */
+.portal-main { width: 100%; padding: 29px clamp(16px, 3vw, 38px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
 .portal-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; min-width: 0; }
 .portal-workspace > :not(.portal-scope) { transition: opacity .18s ease; }
 .portal-workspace.is-refreshing > :not(.portal-scope) { opacity: .55; pointer-events: none; }
@@ -84,13 +85,23 @@
 .portal-heading p { margin-top: 7px; }
 .portal-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .portal-actions > .portal-field { min-width: 145px; }
+.portal-row-actions { display: flex; flex-wrap: nowrap; gap: 6px; }
+.portal .portal-row-action { flex: none; width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 8px;
+  transition: background .15s, color .15s, border-color .15s; }
+.portal .portal-row-action--view { background: #eef3fa; border-color: #d9e3f0; color: var(--p-navy); }
+.portal .portal-row-action--edit { background: #fbf4e4; border-color: #eedfbd; color: #765217; }
+.portal .portal-row-action--delete { background: #fdf0f1; border-color: #f5d5d8; color: var(--p-red); }
+.portal button.portal-row-action--view:hover { background: var(--p-navy); border-color: var(--p-navy); color: #fff; }
+.portal button.portal-row-action--edit:hover { background: var(--p-gold); border-color: var(--p-gold); color: var(--p-navy); }
+.portal button.portal-row-action--delete:hover { background: var(--p-red); border-color: var(--p-red); color: #fff; }
 .portal-panel, .portal-metric, .portal-account-card {
   background: white; border: 1px solid var(--p-line); border-radius: 14px;
   box-shadow: 0 3px 10px #0d203f07;
 }
 .portal-panel { padding: 17px; display: grid; gap: 13px; min-width: 0; align-content: start; }
 .portal-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.portal-metric { padding: 15px; display: grid; gap: 6px; align-content: start; }
+.portal-metric { padding: 15px; display: grid; gap: 6px; align-content: start;
+  border-left: 3px solid var(--p-gold); box-shadow: 0 1px 3px #0d203f14, 0 8px 20px #0d203f1a; }
 .portal-metric span { font-weight: 650; color: var(--p-muted); }
 .portal-metric strong { font-size: clamp(17px, 2vw, 25px); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .portal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -300,7 +311,10 @@
 }
 .portal-holding-table .portal-table-wrap:focus-visible { outline: 2px solid #816023; outline-offset: 2px; }
 .portal-holding-gain { color: var(--p-green); }
+.portal-premium-value { color: var(--p-green); white-space: nowrap; }
 .portal-holding-loss { color: var(--p-red); }
+/* Keep the minus sign and the amount on one line in narrow table cells. */
+.portal-signed, .portal-holding-gain, .portal-holding-loss { white-space: nowrap; }
 .portal-holding-table input {
   width: 115px; min-height: 36px; padding: 7px; color: var(--p-ink); border: 1px solid var(--p-line); border-radius: 6px;
 }
@@ -439,3 +453,55 @@
   .portal-assigned-pies > li > .portal-actions { grid-column: 1 / -1; }
   .portal-fund-donut { width: 80px; height: 80px; }
 }
+
+/* PDF extraction progress: a bar with the percentage beside it. */
+.portal-progress { display: flex; align-items: center; gap: 12px; }
+.portal-progress__track { flex: 1; height: 10px; border-radius: 999px; background: var(--p-gold-soft); overflow: hidden; }
+.portal-progress__bar { height: 100%; border-radius: 999px; background: var(--p-gold); transition: width .25s ease; }
+.portal-progress strong { min-width: 3.5ch; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Select-style trigger that opens a rounded list (see DropdownSelect). */
+.portal-dropdown { position: relative; }
+.portal .portal-dropdown-trigger { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 40px; padding: 8px 12px; text-align: left; font-weight: 400; background: #fff; }
+.portal-dropdown-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.portal-dropdown-trigger > svg { flex: none; color: var(--p-muted); }
+.portal-dropdown .portal-account-filter-menu { max-height: 260px; overflow-y: auto; }
+.portal-dropdown .portal-account-dropdown .portal-account-result { flex-wrap: nowrap; }
+
+/* Category list text is regular weight, like the client list (it was inheriting the bold button style). */
+.portal .portal-dropdown .portal-account-dropdown .portal-account-result { font-weight: 400; }
+.portal .portal-dropdown-trigger > span { font-weight: 400; }
+
+/* Client, Category and Search share one row; their boxes line up on the bottom edge. */
+.portal .portal-investment-listing-search { align-items: flex-end; justify-content: flex-end; gap: 12px; }
+.portal .portal-investment-listing-search > .portal-account-filter { width: min(340px, 42vw); }
+
+/* Phones: every table row becomes a card with the column name beside each value, so nothing scrolls sideways. */
+@media screen and (max-width: 680px) {
+  .portal-table-wrap { overflow-x: visible; }
+  .portal table, .portal tbody, .portal tr { display: block; min-width: 0; }
+  .portal thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .portal tbody { display: grid; gap: 12px; }
+  .portal tbody tr { border: 1px solid var(--p-line); border-radius: 12px; padding: 6px 12px; background: #fff; }
+  .portal tbody td { display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); column-gap: 12px; min-width: 0;
+    padding: 8px 0; white-space: normal; overflow-wrap: anywhere; }
+  .portal tbody td::before { content: attr(data-label); grid-row: 1 / span 6; color: var(--p-muted); font-size: 12px; font-weight: 650; }
+  .portal tbody td > * { grid-column: 2; justify-self: start; min-width: 0; }
+  .portal tbody td:last-child { border-bottom: 0; }
+  .portal tbody td.portal-table-empty { display: block; }
+  .portal tbody td.portal-table-empty::before { content: none; }
+  .portal .portal-row-action { width: 40px; height: 40px; }
+  /* Filters sit two per row at equal width, with search on its own row; page buttons share the row evenly. */
+  .portal-actions:has(> .portal-field) > * { flex: 1 1 calc(50% - 8px); min-width: 0; }
+  .portal-actions:has(> .portal-field) > .portal-field:first-child { flex-basis: 100%; }
+  .portal-heading > .portal-actions { width: 100%; }
+  .portal-heading > .portal-actions > * { flex: 1 1 auto; }
+  .portal-family-scope-members { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .portal .portal-family-scope-members button { justify-content: flex-start; min-width: 0; overflow-wrap: anywhere; }
+}
+/* The Clear filters button lines up with the boxes, not with their labels. */
+.portal-actions:has(> .portal-field) { align-items: flex-end; }
+.portal .portal-actions:has(> .portal-field) > button,
+.portal .portal-actions > .portal-field :is(input, select, .portal-dropdown-trigger) { height: 42px; }
+.portal-actions > .portal-field:has(.portal-search-input) { min-width: min(100%, 280px); }

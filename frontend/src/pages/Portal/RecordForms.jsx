@@ -280,6 +280,7 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
   const [busy, setBusy] = useState(false);
   const master = useCurrentCategories(initialCategories, kind === 'investment');
   const [progress, setProgress] = useState('');
+  const [percent, setPercent] = useState(0);
   const categories = master.categories;
   const activeName = categories.find((item) => item.id === Number(category))?.name;
   const holding = kind === 'holding';
@@ -358,7 +359,8 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
     if (!canExtract || extractionLocked) return;
     setBusy(true);
     setScanRequested(forceScan);
-    setProgress('');
+    setProgress('Opening PDF…');
+    setPercent(2);
     setError('');
     setDraft(null);
     try {
@@ -370,8 +372,13 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
           const label = phase === 'text' ? 'Reading PDF page' : phase === 'locate' ? 'Locating field pages'
             : phase === 'expand' ? 'OCR expansion page' : 'OCR selected page';
           setProgress(label + " " + position + " of " + count + " (PDF page " + page + " of " + total + ")");
+          // Reading text is the first 45%, locating pages up to 55%, OCR the rest. Never moves backwards.
+          const fraction = count ? position / count : 0;
+          const next = phase === 'text' ? 5 + fraction * 40 : phase === 'locate' ? 45 + fraction * 10 : 55 + fraction * 40;
+          setPercent((current) => Math.max(current, Math.min(95, Math.round(next))));
         },
       });
+      setPercent(100);
       if (quickImport && result.rows.some((row) => row.status === 'OK')) {
         const workspace = await portalRequest(prefix + 'workspace/', { params: { module: 'investment', member: member || undefined } });
         setExisting(workspace.records.filter((record) => record.kind === 'investment'));
@@ -400,6 +407,7 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
       setBusy(false);
       setPassword('');
       setProgress('');
+      setPercent(0);
     }
   }
 
@@ -576,6 +584,13 @@ export function UploadForm({ kind, account, initialMember, initialCategory, cate
         {canScanMore && <button type="button" disabled={!canExtract || extractionLocked} onClick={(event) => extract(event, true)}>
           Expand targeted page search
         </button>}
+      </div>}
+      {busy && !draft && percent > 0 && <div className="portal-progress">
+        <div className="portal-progress__track" role="progressbar" aria-label="PDF extraction progress"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+          <div className="portal-progress__bar" style={{ width: percent + '%' }} />
+        </div>
+        <strong>{percent}%</strong>
       </div>}
       {progress && <p role="status">{progress}</p>}
       {draft?.unreadPageCount > 0 && <p role="status">{draft.unreadPageCount}

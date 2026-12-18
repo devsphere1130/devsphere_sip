@@ -55,12 +55,13 @@ class PortalView(APIView):
 
     def account(self, account_id=None, lock=False, preview=False):
         if self.is_admin():
-            accounts = PortalAccount.objects.select_for_update() if lock else PortalAccount.objects.all()
+            live = PortalAccount.objects.filter(deleted_at__isnull=True)
+            accounts = live.select_for_update() if lock else live
             return get_object_or_404(accounts, pk=account_id)
         if account_id is not None or preview:
             raise PermissionDenied('You can access only your own portal account.')
         if lock:
-            return get_object_or_404(PortalAccount.objects.select_for_update(), pk=self.request.user.pk, active=True)
+            return get_object_or_404(PortalAccount.objects.select_for_update(), pk=self.request.user.pk, active=True, deleted_at__isnull=True)
         return self.request.user
 
     def require_module(self, account, module):
@@ -178,7 +179,7 @@ class SessionView(PortalView):
 class AccountList(PortalView):
     def get(self, request):
         self.require_admin()
-        return Response(AccountSerializer(PortalAccount.objects.prefetch_related('members'), many=True).data)
+        return Response(AccountSerializer(PortalAccount.objects.filter(deleted_at__isnull=True).prefetch_related('members'), many=True).data)
 
     @transaction.atomic
     def post(self, request):
@@ -204,6 +205,17 @@ class AccountDetail(PortalView):
             raise ValidationError('The email or username already exists.') from error
         return Response(serializer.data)
 
+    @transaction.atomic
+    def delete(self, request, account_id):
+        """Soft delete: hide the account and end its sessions; its records and files are kept."""
+        self.require_admin()
+        account = self.account(account_id, lock=True)
+        account.deleted_at = timezone.now()
+        account.active = False
+        account.session_version += 1
+        account.save(update_fields=['deleted_at', 'active', 'session_version'])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class MemberView(PortalView):
     @transaction.atomic
@@ -222,7 +234,7 @@ class WorkspaceView(PortalView):
     def get(self, request, account_id=None):
         preview = request.query_params.get('preview') == '1'
         if self.is_admin() and account_id is None and not preview:
-            accounts = PortalAccount.objects.all()
+            accounts = PortalAccount.objects.filter(deleted_at__isnull=True)
             return Response(workspace_data(accounts, RECORD_MODULES))
         account = self.account(account_id, preview=preview)
         module = request.query_params.get('module', 'dashboard')

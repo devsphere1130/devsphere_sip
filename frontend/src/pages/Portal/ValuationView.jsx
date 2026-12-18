@@ -26,7 +26,6 @@ export function ValuationStatus({ status }) {
   return <Badge tone={tone}>{valuationLabel(status)}</Badge>;
 }
 
-const rateSource = ({ name, url } = {}) => url ? <a href={url} target="_blank" rel="noreferrer">{name}</a> : name;
 
 export function valuationEntries(result) {
   if (!result) return [];
@@ -35,7 +34,8 @@ export function valuationEntries(result) {
     ['Statement value', valuationMoney(statement_value)], ['Statement date', dateLabel(statement_date)],
     ['Calculated value', valuationMoney(current_value)], ['Valuation date', dateLabel(valuation_date)],
     ...(result.inputs?.latest_nav ? [['Latest AMFI NAV', formatNav(result.inputs.latest_nav)], ['Statement units', result.inputs.units]] : []),
-    ['Change from statement', <Signed value={comparison}>{valuationMoney(comparison)}</Signed>], ['Method', method], ['Rate or price source', rateSource(rate_source ?? undefined)],
+    ...(comparison == null ? [] : [['Change from statement', <Signed value={comparison}>{valuationMoney(comparison)}</Signed>]]),
+    ['Method', method], 
     ['Valuation status', <ValuationStatus status={status} />],
     ...(maturity ? [['Contractual maturity as stated', valuationMoney(maturity.stated_value)],
       ['Calculated maturity', valuationMoney(maturity.calculated_value)], ['Maturity date', dateLabel(maturity.date)],

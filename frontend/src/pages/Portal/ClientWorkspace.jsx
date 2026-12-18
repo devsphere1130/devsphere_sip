@@ -162,6 +162,7 @@ export function ClientWorkspace({ page, account, member, selectedMember = member
     case 'investment-management':
       content = <InvestmentManagement rows={ownInvestments} categories={categories} account={account}
         summary={investmentSummary}
+        onTransactionsChanged={reload}
         onEdit={!readonly ? (row) => open('investment', row) : undefined}
         onUpload={canUpload('investment') ? () => upload('investment') : undefined} onUploadInvestment={uploadInvestmentStatement} onDelete={!readonly ? remove : undefined}
         prefix={apiPrefix} canEditTransactions={canEditTransactions}
