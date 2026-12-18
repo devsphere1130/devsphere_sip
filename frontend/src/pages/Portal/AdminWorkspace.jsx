@@ -429,7 +429,10 @@ function AdminDocuments({ workspace, byId, go, onView, canUpload, openUpload }) 
       ['Insurance Policies', documents.filter((row) => row.kind === 'policy').length], ['Imported Rows', add(documents, (row) => row.count)],
     ]} />
     <Panel title="Document Listing"><div className="portal-actions">
-      <Field label="Search client or document name" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+      <Field label="Search documents"><span className="portal-search-input">
+        <Search size={16} aria-hidden="true" />
+        <input type="search" placeholder="Client or document name" value={search} onChange={(event) => setSearch(event.target.value)} />
+      </span></Field>
       <Select label="Document type" value={type} onChange={(event) => setType(event.target.value)}
         choices={[[ '', 'All types' ], ['holding', 'Mutual Fund CAS'], ['policy', 'Insurance Policy'], ['investment', 'Investment statement']]} />
     </div><DocumentTable documents={results} accountById={byId} onView={onView} filePrefix={(row) => 'accounts/' + row.account_id + '/'} /></Panel>
@@ -712,7 +715,11 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         break;
       }
       const searchTerm = investmentSearch.trim().toLowerCase();
-      const investmentCategories = [...new Set(investments.map((row) => row.category_name).filter(Boolean))].sort();
+      // Every active category, plus any inactive one that still has investments.
+      const investmentCategories = [...new Set([
+        ...categories.filter((row) => row.kind === 'investment' && row.active).map((row) => row.name),
+        ...investments.map((row) => row.category_name).filter(Boolean),
+      ])].sort();
       const matchingInvestments = investments.filter((row) => (
         (!investmentCategory || row.category_name === investmentCategory)
         && (!searchTerm || [row.data.name, row.data.institution, row.data.reference, row.category_name, ownerName(row)]

@@ -93,7 +93,7 @@ export function PolicyOverview({ rows, dueSoonCount, activeGroup, children }) {
     <Metrics items={[
       ['Total Policies', rows.length],
       ['Recorded Cover / IDV', money(add(rows, ({ data }) => data.cover))],
-      ['Annualised Premium', money(totalPremium), 'Recurring premiums only'],
+      ['Annualised Premium', money(totalPremium), 'Recurring premiums only', undefined, 'green'],
       ['Due in the Next 30 Days', dueSoonCount, 'Based on recorded due dates'],
     ]} />
     <section className="portal-policy-categories">

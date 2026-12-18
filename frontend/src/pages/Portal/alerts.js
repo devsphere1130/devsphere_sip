@@ -34,24 +34,29 @@ export function confirmDelete(name) {
   return confirmAction(`Delete ${name}?`, 'This action cannot be undone.', 'Delete');
 }
 
-export function successAlert(title, text) {
-  return showAlert({
-    title,
-    text,
-    icon: 'success',
-    // Closes by itself after a second, so no click is needed. Clicking outside or pressing Escape also closes it.
-    timer: 1000,
-    timerProgressBar: true,
+// Results show as a small card in the top-right corner and never block the page. They sit on the body, not in the
+// open dialog, because the dialog usually closes right after a save.
+function showToast(options) {
+  Swal.fire({
+    toast: true,
+    position: 'top-end',
+    target: document.body,
     showConfirmButton: false,
+    showCloseButton: true,
+    timerProgressBar: true,
+    didOpen: (toast) => {
+      toast.addEventListener('mouseenter', Swal.stopTimer);
+      toast.addEventListener('mouseleave', Swal.resumeTimer);
+    },
+    ...options,
   });
 }
 
+export function successAlert(title, text) {
+  showToast({ title, text, icon: 'success', timer: 3000 });
+}
+
 export function errorAlert(message) {
-  return showAlert({
-    title: 'Action could not be completed',
-    text: message || 'Please try again.',
-    icon: 'error',
-    confirmButtonText: 'OK',
-    confirmButtonColor: confirmColor,
-  });
+  // Errors stay longer so there is time to read them.
+  showToast({ title: 'Action could not be completed', text: message || 'Please try again.', icon: 'error', timer: 8000 });
 }

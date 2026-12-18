@@ -33,8 +33,10 @@
   gap: 12px;
   padding: 15px;
   border: 1px solid #e2e8f0;
+  border-left: 3px solid var(--p-gold);
   border-radius: 12px;
   background: linear-gradient(150deg, #fff 40%, #f8fafc);
+  box-shadow: 0 1px 3px #0d203f14, 0 8px 20px #0d203f1a;
 }
 
 .workspace-dashboard__stat dt {

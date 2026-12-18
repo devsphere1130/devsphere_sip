@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { Search } from 'lucide-react';
 import { successAlert } from './alerts.js';
 import { Link, useSearchParams } from 'react-router-dom';
 import { portalRequest } from './api.js';
-import { Badge, Bars, Donut, DropdownSelect, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, Select, Signed, Table } from './components.jsx';
+import { Badge, Bars, Donut, DropdownSelect, ErrorText, Field, Heading, Metrics, Modal, Pager, Panel, RowActions, Select, Signed, Table } from './components.jsx';
 import { Details } from './Portfolio.jsx';
 import { FundPage, isMutualFund } from './FundPage.jsx';
 import { AssignedInvestmentPies, GoalTrendChart, goalPoints } from './GoalChart.jsx';
@@ -31,9 +32,8 @@ export function InvestmentTable({ rows, account, showOwner, listing, owner, onVi
         dateLabel(row.data.investment_date)]
         : [<Signed value={row.valuation?.comparison}>{valuationMoney(row.valuation?.comparison)}</Signed>]),
       dateLabel(row.valuation?.maturity?.date ?? row.data.maturity_date),
-      <div className="portal-actions"><button onClick={() => onView(row)}>View</button>
-        {onEdit && <button onClick={() => onEdit(row)}>Edit</button>}
-        {onDelete && <button className="portal-danger" onClick={() => onDelete(row)}>Delete</button>}</div>,
+      <RowActions name={row.data.name} onView={() => onView(row)} onEdit={onEdit && (() => onEdit(row))}
+        onDelete={onDelete && (() => onDelete(row))} />,
     ]])} />
   </>;
 }
@@ -222,7 +222,10 @@ export function InvestmentManagement({ rows, categories, account, onEdit, onUplo
     ]} />
     <Panel title="Investment Listing">
       <div className="portal-actions">
-        <Field label="Search investments" type="search" {...set('search')} />
+        <Field label="Search investments"><span className="portal-search-input">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" placeholder="Name, institution, or reference" {...set('search')} />
+        </span></Field>
         <DropdownSelect label="Category" choices={options(['All', ...names])} value={filters.category}
           onChange={(next) => { setFilters({ ...filters, category: next }); setPage(1); }} />
         <Select label="Sort" choices={[[ 'newest', 'Recently updated' ], ['value', 'Highest value'], ['name', 'Name']]} {...set('sort')} />

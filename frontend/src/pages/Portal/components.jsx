@@ -1,6 +1,16 @@
 import { forwardRef, useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, Eye, EyeOff } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, Pencil, Trash2 } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+
+// View / Edit / Delete for one table row, as a single line of icon buttons. Each shows only when its handler is given.
+export function RowActions({ name, onView, onEdit, onDelete }) {
+  const actions = [['View', Eye, onView], ['Edit', Pencil, onEdit], ['Delete', Trash2, onDelete]];
+  return <div className="portal-row-actions">
+    {actions.map(([label, Icon, run]) => run && <button type="button" key={label} title={label}
+      className={'portal-row-action portal-row-action--' + label.toLowerCase()}
+      aria-label={name ? label + ' ' + name : label} onClick={run}><Icon size={16} aria-hidden="true" /></button>)}
+  </div>;
+}
 
 export function Heading({ label, title, description, children }) {
   return <header className="portal-heading">
@@ -57,7 +67,7 @@ export function Table({ headings, rows = [], empty = 'No records found.', scroll
         ? visibleRows.map(([key, cells]) => <tr key={key} className={onRowClick ? 'portal-row-link' : undefined}
           onClick={onRowClick ? (event) => {
             if (!event.target.closest('button, a, input, select, textarea, label')) onRowClick(key);
-          } : undefined}>{cells.map((cell, index) => <td key={headings[index]}>{cell}</td>)}</tr>)
+          } : undefined}>{cells.map((cell, index) => <td key={headings[index]} data-label={headings[index]}>{cell}</td>)}</tr>)
         : <tr><td className="portal-table-empty" colSpan={headings.length}>{empty}</td></tr>}
       </tbody>
     </table></div>
@@ -242,7 +252,7 @@ export function Donut({ title, rows, currency = true, progress, remaining, cente
         <PieChart>
           <Pie data={data} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="92%" startAngle={90} endAngle={-270}
             stroke="#fff" strokeWidth={2} isAnimationActive={false}>
-            {data.map(({ name }, index) => <Cell key={name} fill={colorAt(index)} />)}
+            {data.map(({ name }, index) => <Cell key={index + name} fill={colorAt(index)} />)}
           </Pie>
           <Tooltip formatter={(amount, name) => [format(amount) + ' · ' + share(amount) + '%', name]} />
         </PieChart>
@@ -250,7 +260,7 @@ export function Donut({ title, rows, currency = true, progress, remaining, cente
       {progress && <strong className="portal-donut-center">{progress.label ?? share(slices[0]?.[1] ?? 0) + '%'}</strong>}
       {!progress && center && <strong className="portal-donut-center">{center}</strong>}
     </div>
-    <ul className="portal-donut-legend">{slices.map(([name, amount], index) => <li key={name}>
+    <ul className="portal-donut-legend">{slices.map(([name, amount], index) => <li key={index + name}>
       <span className="portal-donut-dot" style={{ backgroundColor: colorAt(index) }} aria-hidden="true" />
       <span>{name}</span><strong>{format(amount)}</strong><small>{share(amount)}%</small>
     </li>)}
