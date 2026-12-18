@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileText, Plus, Search, TrendingUp, UserCheck, Users } from 'lucide-react';
 import { AccountTypeBadge, Badge, ErrorText, Field, PasswordInput, Heading, Metrics, Modal, Pager, Panel, Select, Table } from './components.jsx';
-import { ADMIN_PATH, ALL_PERMISSIONS, MODULES, MODULE_PAGES, RELATIONSHIPS, moduleCount, add, annualPremium, dateLabel, memberName, money, options, recordsOf, scoped } from './data.js';
+import { ADMIN_PATH, ALL_PERMISSIONS, MODULES, MODULE_PAGES, RELATIONSHIPS, moduleCount, add, annualPremium, dateLabel, investedAmount, memberName, money, options, recordsOf, scoped } from './data.js';
 import { portalRequest } from './api.js';
 import { Details, DocumentTable, HoldingTable, MemberCards, PolicyPage, useHoldingValuations } from './Portfolio.jsx';
 import { AccountPicker } from './AccountPicker.jsx';
@@ -231,8 +231,11 @@ function AdminDashboard({ accounts, workspace, onAdd, onPermissions, openDocumen
     </dl>
     <Panel title="Client Portfolio Summary">
       <div className="portal-actions workspace-dashboard__filters">
-        <Field label="Search accounts" type="search" placeholder="Name, email, or username" value={search}
-          onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
+        <Field label="Search accounts"><span className="portal-search-input">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" placeholder="Name, email, or username" value={search}
+            onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
+        </span></Field>
         <Select label="Account type" choices={[[ 'all', 'All accounts' ], ['client', 'Individual'], ['family', 'Family']]}
           aria-label="Account type" value={type} onChange={(event) => { setType(event.target.value); setPage(1); }} />
       </div>
@@ -639,7 +642,7 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
         content = <FundPage row={fund} account={byId(fund.account)} prefix={'accounts/' + fund.account + '/'} canEdit
           label="Administration" backLabel="Back to investments" onBack={() => setFundId(null)}
           onUpload={uploadInvestmentStatement} onDetails={setDetail}
-          goalName={recordsOf(records, 'goal').find((goal) => goal.id === fund.assigned_goal)?.data.name}
+          goal={recordsOf(records, 'goal').find((goal) => goal.id === fund.assigned_goal)}
           onOpenGoal={(id) => go('investments-goals?goal=' + id)} />;
         break;
       }
@@ -680,9 +683,10 @@ export function AdminWorkspace({ page, accounts, selected, setSelected, workspac
           </button>
         </Heading>
         <Metrics items={[
-          ['Investments', investments.length], ['Total Invested', money(add(investments, (row) => row.data.invested))],
+          ['Investments', investments.length], ['Total Invested', money(add(investments, (row) => investedAmount(row)))],
           ['Current Value', portfolioKpiValue(investmentSummary, investments),
-            investmentSummary?.statement_value_count ? investmentSummary.statement_value_count + ' statement value(s) included' : undefined],
+            investmentSummary?.statement_value_count ? investmentSummary.statement_value_count + ' statement value(s) included' : undefined,
+            undefined, 'green'],
           ['Categories', new Set(investments.map((row) => row.category)).size],
         ]} />
         <Panel title="Investment Listing" action={investmentSearchControl}>

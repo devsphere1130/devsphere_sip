@@ -56,18 +56,8 @@ export function HoldingsWorkspace({ accounts, account, onSelectAccount, rows, do
       openUpload={requestUpload} ownerFor={account ? undefined : holdingOwner}>
       <Panel title="Statement owner">
         <div className="portal-holdings-fields">
-          <Field label="Client account"><select aria-label="Client account" value={account?.id ?? ''}
-            onChange={(event) => selectAccount(event.target.value)} disabled={!accounts.length}>
-            <option value="">All Clients</option>
-            {[['client', 'Individual accounts'], ['family', 'Family accounts']].map(([role, label]) => {
-              const group = accounts.filter((item) => item.role === role);
-              return group.length > 0 && <optgroup label={label} key={role}>
-                {group.map((item) => <option key={item.id} value={item.id}>
-                  {item.name} · {item.username}{item.active ? '' : ' (disabled)'}
-                </option>)}
-              </optgroup>;
-            })}
-          </select></Field>
+          <SearchAccountPicker all label="Select client account" accounts={accounts}
+            selected={String(account?.id ?? '')} setSelected={selectAccount} disabled={!accounts.length} />
           {family && <Select label="Filter by family member" aria-label="Filter by family member"
             value={memberSelected ?? ''} choices={[[ '', 'All family members' ], ...account.members.map((person) => [
               person.id, person.name + ' · ' + person.relationship,

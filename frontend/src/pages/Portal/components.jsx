@@ -17,9 +17,22 @@ export function Panel({ id, title, children, action }) {
   </section>;
 }
 
+// Green for a profit, red for a loss, neutral for zero or an unavailable figure.
+export function changeTone(value) {
+  const amount = value == null || value === '' ? NaN : Number(value);
+  return amount > 0 ? 'portal-holding-gain' : amount < 0 ? 'portal-holding-loss' : undefined;
+}
+
+export function Signed({ value, children }) {
+  return <span className={changeTone(value)}>{children}</span>;
+}
+
+// A fourth item, `change`, is the signed number that colours the value as a profit or loss.
 export function Metrics({ items }) {
-  return <div className="portal-metrics">{items.map(([label, value, note]) => (
-    <div className="portal-metric" key={label}><span>{label}</span><strong>{value}</strong>{note && <small>{note}</small>}</div>
+  // tone: optional card colour, e.g. 'green'.
+  return <div className="portal-metrics">{items.map(([label, value, note, change, tone]) => (
+    <div className={'portal-metric' + (tone ? ' portal-metric--' + tone : '')} key={label}><span>{label}</span>
+      <strong className={changeTone(change)}>{value}</strong>{note && <small>{note}</small>}</div>
   ))}</div>;
 }
 
@@ -156,11 +169,13 @@ function sliceRows(rows) {
 }
 
 // Part-of-whole chart. `progress` draws the first slice against a neutral "remaining" slice and shows its share in the centre.
-export function Donut({ title, rows, currency = true, progress, empty = 'No data to display.', note }) {
-  const slices = progress ? rows : sliceRows(rows);
+// `remaining` = [label, amount] adds one neutral slice after the coloured ones (e.g. what is left of a target).
+export function Donut({ title, rows, currency = true, progress, remaining, center, empty = 'No data to display.', note }) {
+  const coloured = progress ? rows : sliceRows(rows);
+  const slices = remaining && remaining[1] > 0 ? [...coloured, remaining] : coloured;
   const total = slices.reduce((sum, [, amount]) => sum + amount, 0);
   const format = (amount) => currency ? moneyLabel(amount) : amount.toLocaleString('en-IN');
-  const colorAt = (index) => progress && index > 0 ? REMAINING_COLOR : CHART_COLORS[index];
+  const colorAt = (index) => (progress && index > 0) || index >= coloured.length ? REMAINING_COLOR : CHART_COLORS[index];
   const share = (amount) => total ? Math.round(amount / total * 100) : 0;
   const data = slices.map(([name, value]) => ({ name, value }));
   return <Panel title={title}>{total > 0 ? <div className="portal-donut">
@@ -175,6 +190,7 @@ export function Donut({ title, rows, currency = true, progress, empty = 'No data
         </PieChart>
       </ResponsiveContainer>
       {progress && <strong className="portal-donut-center">{progress.label ?? share(slices[0]?.[1] ?? 0) + '%'}</strong>}
+      {!progress && center && <strong className="portal-donut-center">{center}</strong>}
     </div>
     <ul className="portal-donut-legend">{slices.map(([name, amount], index) => <li key={name}>
       <span className="portal-donut-dot" style={{ backgroundColor: colorAt(index) }} aria-hidden="true" />

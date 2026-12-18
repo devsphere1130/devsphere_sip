@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { ArrowRight, Target } from 'lucide-react';
 import { portalRequest } from './api.js';
 import { confirmDelete } from './alerts.js';
-import { Badge, ErrorText, Field, Heading, Metrics, Modal, Panel, Select, Table } from './components.jsx';
+import { ErrorText, Field, Heading, Metrics, Modal, Panel, Select, Table } from './components.jsx';
 import { dateLabel, memberName, money } from './data.js';
 import { formatNav, valuationMoney } from './valuation.js';
 import { parsePlainNumber } from './financialValues.js';
@@ -79,7 +80,7 @@ function TransactionForm({ path, entry, latestNav, onSaved, onClose }) {
 }
 
 // A mutual fund's own page: units and value from the statement plus later transactions, and the transaction history.
-export function FundPage({ row, account, prefix = '', canEdit = false, label, backLabel = 'Back', goalName,
+export function FundPage({ row, account, prefix = '', canEdit = false, label, backLabel = 'Back', goal,
   onBack, onUpload, onDetails, onOpenGoal }) {
   const path = prefix + 'records/investment/' + row.id + '/transactions/';
   const [ledger, setLedger] = useState(null);
@@ -137,13 +138,21 @@ export function FundPage({ row, account, prefix = '', canEdit = false, label, ba
     <Heading label={label} title={row.data.name}
       description={[owner, row.data.reference && 'Folio ' + row.data.reference, row.data.institution].filter(Boolean).join(' · ')}>
       <button type="button" onClick={onBack}>{backLabel}</button>
-      {goalName && onOpenGoal && <button type="button" onClick={() => onOpenGoal(row.assigned_goal)}>View goal: {goalName}</button>}
       {onDetails && <button type="button" onClick={() => onDetails(row)}>Investment details</button>}
       {onUpload && <button type="button" onClick={() => onUpload(row)}>Upload CAS PDF</button>}
       {canEdit && <button type="button" className="portal-primary" onClick={() => setAdding(true)}>＋ Add transaction</button>}
     </Heading>
     <Panel>
-      {goalName && <p><Badge tone="gold">Assigned goal</Badge> {goalName}</p>}
+      {goal && <div className="portal-fund-goal">
+        <span className="portal-fund-goal-icon" aria-hidden="true"><Target size={20} /></span>
+        <div className="portal-fund-goal-text">
+          <small>Assigned goal</small>
+          <strong>{goal.data.name}</strong>
+          <span>Target {money(goal.data.target)}{goal.data.target_date && ' · by ' + dateLabel(goal.data.target_date)}</span>
+        </div>
+        {onOpenGoal && <button type="button" className="portal-fund-goal-link" onClick={() => onOpenGoal(goal.id)}>
+          View goal <ArrowRight size={16} aria-hidden="true" /></button>}
+      </div>}
       <Metrics items={[
         ['Net invested', summary ? (invested == null ? 'Not recorded' : money(invested)) : loading,
           summary?.later_count ? 'Statement cost + later transactions' : 'From the statement'],
@@ -152,7 +161,7 @@ export function FundPage({ row, account, prefix = '', canEdit = false, label, ba
           [statementNav && 'Statement NAV ' + formatNav(statementNav), statementDate && dateLabel(statementDate)].filter(Boolean).join(' · ') || undefined],
         ['Current value', summary ? valuationMoney(latestValue) : loading, summary ? valueNote : undefined],
         ['Gain / loss', gain == null ? 'Unavailable' : valuationMoney(gain),
-          gain == null ? undefined : percent(gain, invested) + ' on net invested'],
+          gain == null ? undefined : percent(gain, invested) + ' on net invested', gain],
       ]} />
     </Panel>
     <Panel title="Transaction history">

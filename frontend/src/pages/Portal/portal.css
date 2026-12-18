@@ -360,3 +360,82 @@
 
 .portal-row-link { cursor: pointer; }
 .portal-row-link:hover td { background: #f5f8fc; }
+
+.portal-goal-progress { margin: 0; padding: 0; list-style: none; display: grid; gap: 16px; }
+.portal-goal-progress li { display: grid; gap: 6px; }
+.portal-goal-progress-head { display: flex; justify-content: space-between; gap: 12px; }
+.portal-goal-progress-track { height: 10px; border-radius: 999px; background: var(--p-gold-soft, #f3ead8); overflow: hidden; }
+.portal-goal-progress-track > div { height: 100%; border-radius: 999px; background: var(--p-gold, #b8862b); }
+.portal-goal-progress small { color: #53647c; }
+
+/* A green card keeps the white card; only its main value is green, like a positive gain. */
+.portal-metric--green strong { color: var(--p-green); }
+
+/* Goal status: live = pulsing gold dot, pending = still hollow grey dot, done = green check. */
+.portal-goal-status { display: inline-flex; align-items: center; gap: 10px; }
+/* Beats the grey .portal-metric span label colour, so the status keeps its own colour inside a KPI card. */
+.portal-metric .portal-goal-status--live { color: var(--p-green); }
+.portal-metric .portal-goal-status--done { color: var(--p-green); }
+.portal-metric .portal-goal-status--pending { color: var(--p-muted, #53647c); }
+.portal-metric .portal-goal-status-icon { color: #fff; }
+.portal-goal-status-icon { position: relative; flex: none; width: 12px; height: 12px; border-radius: 50%;
+  display: inline-grid; place-items: center; font-size: 11px; line-height: 1; }
+.portal-goal-status--live { color: var(--p-green); }
+.portal-goal-status--live .portal-goal-status-icon { background: var(--p-green); box-shadow: 0 0 0 3px #16865b26;
+  animation: portal-status-breathe 1.8s ease-in-out infinite; }
+/* Two rings ripple out one after the other, like a live broadcast signal. */
+.portal-goal-status--live .portal-goal-status-icon::before,
+.portal-goal-status--live .portal-goal-status-icon::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
+  border: 2px solid var(--p-green); animation: portal-status-pulse 1.8s ease-out infinite; }
+.portal-goal-status--live .portal-goal-status-icon::after { animation-delay: .9s; }
+.portal-goal-status--pending { color: var(--p-muted, #53647c); }
+.portal-goal-status--pending .portal-goal-status-icon { border: 2px dashed #9aa8ba; width: 14px; height: 14px; }
+.portal-goal-status--done { color: var(--p-green); }
+.portal-goal-status--done .portal-goal-status-icon { width: 20px; height: 20px; background: var(--p-green); color: #fff; }
+@keyframes portal-status-pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(2.8); opacity: 0; } }
+@keyframes portal-status-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(.82); } }
+@media (prefers-reduced-motion: reduce) {
+  .portal-goal-status--live .portal-goal-status-icon { animation: none; }
+  .portal-goal-status--live .portal-goal-status-icon::before,
+  .portal-goal-status--live .portal-goal-status-icon::after { animation: none; opacity: 0; }
+}
+
+.portal-assigned-legend { display: flex; gap: 18px; font-size: 13px; color: #17243b; margin-bottom: 10px; }
+.portal-assigned-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.portal-assigned-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.portal-assigned-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+/* Plain text link look; .portal prefix beats the general .portal button box style. */
+.portal button.portal-link-button { border: 0; background: none; box-shadow: none; padding: 0; min-height: 0;
+  font-weight: 650; color: #17243b; text-align: left; justify-content: flex-start; cursor: pointer; }
+.portal button.portal-link-button:hover:not(:disabled) { text-decoration: underline; border-color: transparent; }
+
+/* Assigned goal strip on a fund page. */
+.portal-fund-goal { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; padding: 12px 16px;
+  border: 1px solid #ecdcb8; border-radius: 12px; background: linear-gradient(90deg, #fbf6ec, #fff); }
+.portal-fund-goal-icon { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: #f3e6c8; color: #8a5a17; }
+.portal-fund-goal-text { display: grid; gap: 1px; min-width: 0; }
+.portal-fund-goal-text small { font-size: 12px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: #8a5a17; }
+.portal-fund-goal-text strong { font-size: 18px; color: #17243b; }
+.portal-fund-goal-text span { font-size: 13px; color: #53647c; }
+.portal-fund-goal-link { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 560px) { .portal-fund-goal { flex-wrap: wrap; } .portal-fund-goal-link { margin-left: 0; } }
+
+/* Assigned investments: one row per fund with a small invested/gain donut. */
+.portal-assigned-pies { margin: 0; padding: 0; list-style: none; display: grid; }
+.portal-assigned-pies > li { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center;
+  gap: 18px; padding: 16px 0; border-top: 1px solid var(--p-line, #dce4ef); }
+.portal-fund-donut { position: relative; width: 96px; height: 96px; }
+.portal-fund-donut > strong { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; }
+.portal-fund-donut--empty { display: grid; place-items: center; border: 8px solid #eef2f7; border-radius: 50%; color: #9aa8ba; }
+.portal-assigned-pie-text { display: grid; gap: 8px; min-width: 0; }
+.portal-assigned-amounts { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 0; }
+.portal-assigned-amounts dt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #53647c; }
+.portal-assigned-amounts dt i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.portal-assigned-amounts dd { margin: 2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.portal-assigned-pie-text small { color: #53647c; }
+@media (max-width: 640px) {
+  .portal-assigned-pies > li { grid-template-columns: 80px minmax(0, 1fr); }
+  .portal-assigned-pies > li > .portal-actions { grid-column: 1 / -1; }
+  .portal-fund-donut { width: 80px; height: 80px; }
+}

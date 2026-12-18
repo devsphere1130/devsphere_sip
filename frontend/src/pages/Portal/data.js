@@ -144,3 +144,7 @@ export function fieldValue(value, type) {
   return value;
 }
 
+
+// Invested amount for an investment row: statement cost plus later fund transactions when the server supplies it.
+// The server sends net_invested as text; return a number so totals add instead of joining strings.
+export const investedAmount = (row) => row.valuation?.net_invested != null ? Number(row.valuation.net_invested) : row.data.invested;

@@ -1,4 +1,4 @@
-import { Badge } from './components.jsx';
+import { Badge, Signed } from './components.jsx';
 import { dateLabel, money, toCalendarDate } from './data.js';
 import { parsePlainNumber } from './financialValues.js';
 import { formatNav, valuationLabel, valuationMoney } from './valuation.js';
@@ -35,7 +35,7 @@ export function valuationEntries(result) {
     ['Statement value', valuationMoney(statement_value)], ['Statement date', dateLabel(statement_date)],
     ['Calculated value', valuationMoney(current_value)], ['Valuation date', dateLabel(valuation_date)],
     ...(result.inputs?.latest_nav ? [['Latest AMFI NAV', formatNav(result.inputs.latest_nav)], ['Statement units', result.inputs.units]] : []),
-    ['Change from statement', valuationMoney(comparison)], ['Method', method], ['Rate or price source', rateSource(rate_source ?? undefined)],
+    ['Change from statement', <Signed value={comparison}>{valuationMoney(comparison)}</Signed>], ['Method', method], ['Rate or price source', rateSource(rate_source ?? undefined)],
     ['Valuation status', <ValuationStatus status={status} />],
     ...(maturity ? [['Contractual maturity as stated', valuationMoney(maturity.stated_value)],
       ['Calculated maturity', valuationMoney(maturity.calculated_value)], ['Maturity date', dateLabel(maturity.date)],
