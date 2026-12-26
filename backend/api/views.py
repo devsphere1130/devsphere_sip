@@ -3,6 +3,7 @@ import hmac
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import DatabaseError, connection
 from rest_framework.exceptions import AuthenticationFailed, Throttled, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -10,13 +11,23 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .client_ip import client_ip
 from .serializers import LoginSerializer, ResetPasswordSerializer
 
 
-def _client_ip(request):
-    # Behind Vercel's proxy the visitor is the first address of X-Forwarded-For.
-    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
-    return forwarded.split(',')[0].strip() or request.META.get('REMOTE_ADDR', '')
+class HealthView(APIView):
+    """For uptime monitors: 200 when the API can reach its database, otherwise 503."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT 1')
+        except DatabaseError:
+            return Response({'status': 'unavailable'}, status=503)
+        return Response({'status': 'ok'})
 
 
 class LoginView(APIView):
@@ -27,7 +38,7 @@ class LoginView(APIView):
 
     def post(self, request):
         email = str(request.data.get('email', '')).strip().lower()
-        counter = f'login-failed:{_client_ip(request)}:{email}'
+        counter = f'login-failed:{client_ip(request)}:{email}'
         if cache.get(counter, 0) >= settings.LOGIN_MAX_ATTEMPTS:
             minutes = max(1, settings.LOGIN_LOCK_SECONDS // 60)
             raise Throttled(

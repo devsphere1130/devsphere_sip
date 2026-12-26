@@ -1,0 +1,25 @@
+[Unit]
+Description=MNS Django API
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+User=mns
+Group=mns
+WorkingDirectory=/opt/mns/backend
+# Settings come from /opt/mns/backend/.env, which Django reads itself.
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/mns/.venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 2 --threads 4 --timeout 60
+Restart=always
+RestartSec=3
+# The app may write only to its document folder.
+StateDirectory=mns
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

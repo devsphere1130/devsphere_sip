@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.cache import cache
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
@@ -39,6 +40,20 @@ class PortalTests(APITestCase):
         }, format='json')
         self.assertEqual(response.status_code, 200, response.data)
         return response.data
+
+    def test_sign_in_lock_is_per_visitor_behind_the_proxy(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+        def attempt(visitor, password):
+            return self.client.post('/api/portal/login/', {
+                'role': 'client', 'identifier': self.individual.username, 'password': password,
+            }, format='json', HTTP_X_FORWARDED_FOR=visitor).status_code
+
+        for _ in range(3):
+            attempt('203.0.113.1', 'wrong')
+        self.assertEqual(attempt('203.0.113.1', self.password), 429)
+        self.assertEqual(attempt('203.0.113.2', self.password), 200)
 
     def post(self, path, data):
         return self.client.post('/api/portal/' + path, data, format='json')

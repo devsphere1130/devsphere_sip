@@ -1,5 +1,8 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import OperationalError
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
@@ -78,3 +81,14 @@ class LoginLimitTests(APITestCase):
         for _ in range(3):
             self.login('wrong')
         self.assertEqual(self.login('x', email='other@x.com').status_code, 403)
+
+
+class HealthTests(APITestCase):
+    def test_ok_without_signing_in(self):
+        res = self.client.get('/api/health/')
+        self.assertEqual((res.status_code, res.json()), (200, {'status': 'ok'}))
+
+    def test_unavailable_when_the_database_is_down(self):
+        with patch('api.views.connection.cursor', side_effect=OperationalError('secret host detail')):
+            res = self.client.get('/api/health/')
+        self.assertEqual((res.status_code, res.json()), (503, {'status': 'unavailable'}))

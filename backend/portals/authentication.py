@@ -15,6 +15,8 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import RefreshToken, Token
 
+from api.client_ip import client_ip
+
 from .models import PortalAccount
 
 
@@ -94,7 +96,7 @@ class PortalLogin(APIView):
         if not isinstance(password, str) or not 1 <= len(password) <= 128:
             raise ValidationError('Enter a valid password.')
 
-        ip = request.META.get('REMOTE_ADDR', '')
+        ip = client_ip(request)
         key = 'portal-login:' + salted_hmac('mns.portal.login', f'{ip}:{identifier}').hexdigest()
         if cache.get(key, 0) >= settings.LOGIN_MAX_ATTEMPTS:
             raise Throttled(wait=settings.LOGIN_LOCK_SECONDS)
