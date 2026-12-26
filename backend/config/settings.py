@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -12,6 +13,16 @@ load_dotenv(BASE_DIR / '.env')
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'dev-insecure-key')
 DEBUG = os.getenv('DJANGO_DEBUG', 'False') == 'True'
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
+TESTING = 'test' in sys.argv
+
+# Refuse to start with unsafe settings instead of running a live site on development defaults.
+if DEBUG and os.getenv('VERCEL'):
+    raise ImproperlyConfigured('DJANGO_DEBUG must be False on Vercel.')
+if not DEBUG and not TESTING:
+    if SECRET_KEY in ('', 'dev-insecure-key', 'change-me-to-a-long-random-string'):
+        raise ImproperlyConfigured('Set DJANGO_SECRET_KEY to a long random string.')
+    if not os.getenv('DATABASE_URL'):
+        raise ImproperlyConfigured('Set DATABASE_URL.')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -30,6 +41,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -62,8 +74,16 @@ DATABASES = {
     'default': dj_database_url.config(
         default=os.getenv('DATABASE_URL', 'postgres://postgres:root@localhost:5432/mns_db'),
         conn_max_age=60,
+        conn_health_checks=True,
     )
 }
+# A development machine must not change live data by accident, e.g. by running migrate with a copied address.
+if DEBUG and not TESTING and os.getenv('ALLOW_REMOTE_DATABASE') != 'True':
+    if (DATABASES['default'].get('HOST') or 'localhost') not in ('localhost', '127.0.0.1', '::1'):
+        raise ImproperlyConfigured('DATABASE_URL is not a local database. Set ALLOW_REMOTE_DATABASE=True if you mean it.')
+# Neon's pooled endpoint (PgBouncer, transaction mode) cannot keep a server-side cursor open between queries.
+if '-pooler.' in (DATABASES['default'].get('HOST') or ''):
+    DATABASES['default']['DISABLE_SERVER_SIDE_CURSORS'] = True
 
 AUTH_USER_MODEL = 'accounts.User'
 
@@ -81,6 +101,8 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+# Serve the admin's CSS and JS straight from the installed packages, so no collectstatic step is needed.
+WHITENOISE_USE_FINDERS = True
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:5173').split(',') if o.strip()]
@@ -120,8 +142,8 @@ REST_FRAMEWORK = {
     },
 }
 
-                                                                                                                                        # Security settings with DEBUG off. Vercel terminates HTTPS and forwards the scheme.
-if not DEBUG and 'test' not in sys.argv:
+# Security settings with DEBUG off. Vercel terminates HTTPS and forwards the scheme.
+if not DEBUG and not TESTING:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     # Django's built-in development server speaks HTTP only.
     default_ssl_redirect = 'False' if sys.argv[1:2] == ['runserver'] else 'True'
@@ -130,6 +152,16 @@ if not DEBUG and 'test' not in sys.argv:
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_HSTS_SECONDS', '86400'))  # raise once HTTPS is confirmed everywhere
     SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# Django's default only prints errors when DEBUG is on. Always print them, so the host's logs show tracebacks.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'plain': {'format': '{asctime} {levelname} {name} {message}', 'style': '{'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+    'root': {'handlers': ['console'], 'level': 'WARNING'},
+    'loggers': {'django': {'handlers': ['console'], 'level': 'INFO', 'propagate': False}},
+}
 
 # Sign-in lock: this many wrong passwords from one IP for one email, then locked for LOGIN_LOCK_SECONDS.
 LOGIN_MAX_ATTEMPTS = int(os.getenv('LOGIN_MAX_ATTEMPTS', '3'))

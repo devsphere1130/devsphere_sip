@@ -31,6 +31,5 @@ running Django's built-in HTTP server and restart it.
 
 Django uses an in-process cache by default. Set REDIS_URL in a deployed backend to share cached AMFI NAV responses and request limits across workers.
 
-## Deploying to Vercel
-Create two Vercel projects from this repo: one with root directory `frontend`, one with `backend`.
-Set the env vars from each `.env.example` in Vercel. Use a hosted PostgreSQL (Neon, Supabase, Vercel Postgres) for `DATABASE_URL`.
+## Deploying
+See [docs/deployment.md](docs/deployment.md) for the environments, settings and release steps.
