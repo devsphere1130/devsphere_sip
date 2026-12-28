@@ -46,7 +46,9 @@ export function HoldingTable({ rows, account, ownerFor, onFieldChange, disabled,
         <>{valuation ? valuationMoney(valuation.statement_value) : money(hasUnits ? statementValue(row) : null)}
           {valuation?.statement_date && <small>{dateLabel(valuation.statement_date)}</small>}</>,
         <><strong>{valuation ? valuationMoney(valuation.current_value) : money(hasUnits ? latestValue(row) : null)}</strong>
-          {valuation?.current_value != null && <small>{valuation.method}</small>}</>,
+          {valuation?.current_value != null && <small>{valuation.method}</small>}
+          {valuation?.current_value != null && (valuation.valuation_date ?? row.data.nav_date)
+            && <small>Latest NAV as of {dateLabel(valuation.valuation_date ?? row.data.nav_date)}</small>}</>,
         <span className={tone}>{change > 0 ? '+' : ''}{valuation ? valuationMoney(change) : money(change)}</span>,
         row.data.nav_date ? <>{dateLabel(row.data.nav_date)}{row.data.latest_nav_source && <small>{row.data.latest_nav_source}</small>}</> : 'Pending',
         <>{valuation ? <ValuationStatus status={valuation.status} />
@@ -89,8 +91,8 @@ export function useHoldingValuations(rows, { account, admin, member, preview }) 
   return { valued, current, refreshQuotes: () => setRefresh((previous) => ({ scope: scopeKey, count: (previous?.count ?? 0) + 1 })) };
 }
 
-function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, openUpload, ownerFor }) {
-  const { valued, current } = useHoldingValuations(rows, { account, admin, member, preview });
+function HoldingsResults({ rows, account, emptyMessage, openUpload, ownerFor, valuations }) {
+  const { valued, current } = valuations;
   const missingStatementNav = valued.filter((row) => !(row.data.statement_nav > 0)).length;
   const missingLatestNav = valued.filter((row) => !(row.data.latest_nav > 0)).length;
   return <Panel title={'Holdings · ' + rows.length + (rows.length === 1 ? ' scheme' : ' schemes')}>
@@ -107,14 +109,16 @@ function HoldingsResults({ rows, account, admin, member, preview, emptyMessage, 
 export function HoldingPage({ rows, account, openUpload, admin, member, preview, children, ownerFor }) {
   const emptyMessage = openUpload ? 'No holdings yet. Upload a CAS PDF to populate this table.'
     : 'No holdings imported for this selection.';
+  const valuations = useHoldingValuations(rows, { account, admin, member, preview });
   return <>
     <Heading label={admin ? undefined : 'Client Portal'} title={admin ? 'Mutual Fund Holdings' : 'Mutual Fund Analysis'}
       description="Compare statement NAV against the latest available NAV.">
+      {rows.length > 0 && <button onClick={valuations.refreshQuotes} disabled={!valuations.current}>↻ Refresh Latest NAV</button>}
       {openUpload && <button className="portal-primary" onClick={openUpload}>⇧ Upload MF CAS PDF</button>}
     </Heading>
     {children}
-    <HoldingsResults key={account?.id ?? 'all'} rows={rows} account={account} member={member} preview={preview}
-      admin={admin} emptyMessage={emptyMessage} openUpload={openUpload} ownerFor={ownerFor} />
+    <HoldingsResults key={account?.id ?? 'all'} rows={rows} account={account} valuations={valuations}
+      emptyMessage={emptyMessage} openUpload={openUpload} ownerFor={ownerFor} />
   </>;
 }
 
